@@ -23,9 +23,9 @@ import {
   handleSync,
   handleDebug,
   handleInit,
-  handleResearch,
-  handleDoctor,
 } from './handlers/lifecycleHandlers.js';
+import { handleResearch } from './handlers/researchHandler.js';
+import { handleDoctor } from './handlers/doctorHandler.js';
 
 export interface CommandHandlerDeps {
   stateMachine: WorkflowStateMachine;
