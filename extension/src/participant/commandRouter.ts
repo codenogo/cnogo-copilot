@@ -18,6 +18,15 @@ import {
   WorkflowPhase,
 } from '../types/index.js';
 import type { MemoryService } from '../memory/memoryService.js';
+import { parseFeatureArgs, isValidFeatureSlug, parsePlanNumber } from './utils/arguments.js';
+import { transitionPhase, getWorkspaceRoot } from './utils/phase.js';
+import { memory, ensureEpic } from './utils/memoryHelper.js';
+import {
+  generatePlanArtifact,
+  ensurePlanTaskMemoryLinks,
+  detectLatestPlanNumber,
+} from './utils/planUtils.js';
+import { runCommand } from './utils/commands.js';
 
 export interface CommandHandlerDeps {
   stateMachine: WorkflowStateMachine;
@@ -36,20 +45,6 @@ type CommandHandler = (
   context: vscode.ChatContext,
   token: vscode.CancellationToken,
 ) => Promise<void>;
-
-interface PlanTaskSeed {
-  name: string;
-  action: string;
-  files: string[];
-  verify: string[];
-  blockedBy: number[];
-  tdd: {
-    required: boolean;
-    failingVerify: string[];
-    passingVerify: string[];
-    reason: string;
-  };
-}
 
 export class CommandRouter {
   private readonly handlers: Map<string, CommandHandler> = new Map();
@@ -94,249 +89,27 @@ export class CommandRouter {
     this.handlers.set('doctor', this.handleDoctor.bind(this));
   }
 
-  private parseFeatureArgs(args: string): { feature: string; rest: string } {
-    const parts = args.trim().split(/\s+/).filter(Boolean);
-    return { feature: parts[0] ?? '', rest: parts.slice(1).join(' ') };
-  }
-
-  private isValidFeatureSlug(feature: string): boolean {
-    if (!feature) return false;
-    if (feature.includes('/') || feature.includes('\\') || feature.includes('..')) return false;
-    return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(feature);
-  }
-
-  private parsePlanNumber(raw: string | undefined): number | null {
-    if (!raw) return 1;
-    const parsed = Number.parseInt(raw, 10);
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 99) {
-      return null;
-    }
-    return parsed;
-  }
-
-  private async transitionPhase(
-    to: WorkflowPhase,
-    feature: string,
-    streamer: ResponseStreamer,
-    options: { guardPlanNumber?: number } = {},
-  ): Promise<boolean> {
-    const result = await this.deps.stateMachine.transition(to, feature, options);
-    if (!result.ok) {
-      streamer.error(`Phase transition failed: ${result.error}`);
-      return false;
-    }
-    streamer.phase(to, feature);
-    return true;
-  }
-
-  private getWorkspaceRoot(): string {
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!workspaceRoot) {
-      throw new Error('No workspace folder open');
-    }
-    return workspaceRoot;
-  }
-
-  private async memory(command: string, args: Record<string, unknown> = {}, json: boolean = true): Promise<unknown> {
-    const result = await this.deps.memoryService.execute({
-      command: command as any,
-      args,
-      json,
-    });
-    if (!result.ok) {
-      throw new Error((result.error ?? result.stderr) || `Memory command failed: ${command}`);
-    }
-    return result.data;
-  }
-
-  private async ensureEpic(feature: string, title: string): Promise<string> {
-    const existing = await this.memory('list', {
-      feature,
-      type: 'epic',
-      limit: 1,
-      status: 'open',
-    }) as Array<{ id: string }>;
-
-    if (existing.length > 0) {
-      return existing[0].id;
-    }
-
-    const created = await this.memory('create', {
-      title,
-      type: 'epic',
-      feature,
-      phase: 'discuss',
-      labels: ['feature'],
-    }) as { id: string };
-    return created.id;
-  }
-
-  private async createDefaultPlanTasks(feature: string): Promise<PlanTaskSeed[]> {
-    return [
-      {
-        name: 'Implement core behavior',
-        action: `Implement ${feature} functionality`,
-        files: ['src/**'],
-        verify: ['npm test --silent'],
-        blockedBy: [],
-        tdd: {
-          required: true,
-          failingVerify: ['npm test --silent'],
-          passingVerify: ['npm test --silent'],
-          reason: 'Guard functional behavior with tests',
-        },
-      },
-    ];
-  }
-
-  private async generatePlanArtifact(feature: string, planNumber: number, memoryEpicId: string): Promise<PlanArtifact> {
-    const seeds = await this.createDefaultPlanTasks(feature);
-    const tasks = [] as PlanArtifact['tasks'];
-
-    for (const seed of seeds) {
-      const issue = await this.memory('create', {
-        title: seed.name,
-        description: seed.action,
-        type: 'task',
-        feature,
-        planNumber: String(planNumber).padStart(2, '0'),
-        phase: 'plan',
-        parentId: memoryEpicId,
-      }) as { id: string };
-
-      tasks.push({
-        ...seed,
-        memoryId: issue.id,
-      });
-    }
-
-    return {
-      schemaVersion: 2,
-      feature,
-      planNumber,
-      generatedAt: new Date().toISOString(),
-      memoryEpicId,
-      tasks,
-    };
-  }
-
-  private async ensurePlanTaskMemoryLinks(feature: string, planNumber: number, memoryEpicId: string, plan: PlanArtifact): Promise<{ plan: PlanArtifact; created: number }> {
-    let created = 0;
-    const tasks: PlanArtifact['tasks'] = [];
-
-    for (const task of plan.tasks) {
-      let memoryId = task.memoryId;
-      let existing = false;
-      if (memoryId) {
-        try {
-          await this.memory('show', { id: memoryId });
-          existing = true;
-        } catch {
-          existing = false;
-        }
-      }
-
-      if (!existing) {
-        const issue = await this.memory('create', {
-          title: task.name,
-          description: task.action,
-          type: 'task',
-          feature,
-          planNumber: String(planNumber).padStart(2, '0'),
-          phase: 'plan',
-          parentId: memoryEpicId,
-        }) as { id: string };
-        memoryId = issue.id;
-        created++;
-      }
-
-      tasks.push({
-        ...task,
-        memoryId,
-      });
-    }
-
-    return {
-      plan: {
-        ...plan,
-        tasks,
-      },
-      created,
-    };
-  }
-
-  private async detectLatestPlanNumber(feature: string): Promise<number | null> {
-    let artifactDir: string;
-    try {
-      artifactDir = this.deps.artifactManager.getArtifactDir(feature);
-    } catch {
-      return null;
-    }
-
-    let entries: [string, vscode.FileType][];
-    try {
-      entries = await vscode.workspace.fs.readDirectory(vscode.Uri.file(artifactDir));
-    } catch {
-      return null;
-    }
-
-    let latest: number | null = null;
-    for (const [name, fileType] of entries) {
-      if (fileType !== vscode.FileType.File) continue;
-      const match = /^(\d{2})-PLAN\.json$/.exec(name);
-      if (!match) continue;
-      const n = Number.parseInt(match[1], 10);
-      if (!Number.isInteger(n)) continue;
-      latest = latest === null ? n : Math.max(latest, n);
-    }
-
-    return latest;
-  }
-
-  private async runCommand(command: string, cwd: string): Promise<{ command: string; result: 'pass' | 'fail'; output: string }> {
-    const proc = spawnSync('sh', ['-lc', command], {
-      cwd,
-      encoding: 'utf-8',
-      timeout: 120_000,
-    });
-
-    const exitCode = proc.status ?? (proc.error ? 1 : 0);
-    const output = [
-      `$ ${command}`,
-      `Exit code: ${exitCode}`,
-      proc.stdout?.trim() ? `stdout:\n${proc.stdout.trim()}` : '',
-      proc.stderr?.trim() ? `stderr:\n${proc.stderr.trim()}` : '',
-      proc.error ? `error: ${proc.error.message}` : '',
-    ].filter(Boolean).join('\n');
-
-    return {
-      command,
-      result: exitCode === 0 ? 'pass' : 'fail',
-      output,
-    };
-  }
-
   private async handleDiscuss(
     args: string,
     streamer: ResponseStreamer,
     _context: vscode.ChatContext,
     _token: vscode.CancellationToken,
   ): Promise<void> {
-    const { feature, rest } = this.parseFeatureArgs(args);
+    const { feature, rest } = parseFeatureArgs(args);
     if (!feature) {
       streamer.error('Usage: /discuss <feature-slug> [title]');
       return;
     }
-    if (!this.isValidFeatureSlug(feature)) {
+    if (!isValidFeatureSlug(feature)) {
       streamer.error('Invalid feature slug. Use only letters, numbers, ".", "_" or "-".');
       return;
     }
 
-    if (!await this.transitionPhase('discuss', feature, streamer)) return;
+    if (!await transitionPhase(this.deps, 'discuss', feature, streamer)) return;
 
     const title = rest.trim() || `Feature: ${feature}`;
-    const epicId = await this.ensureEpic(feature, title);
-    await this.memory('phase-set', { feature, phase: 'discuss' });
+    const epicId = await ensureEpic(this.deps, feature, title);
+    await memory(this.deps, 'phase-set', { feature, phase: 'discuss' });
 
     const contextArtifact: ContextArtifact = {
       schemaVersion: 2,
@@ -371,9 +144,9 @@ export class CommandRouter {
   ): Promise<void> {
     const parts = args.trim().split(/\s+/).filter(Boolean);
     const feature = parts[0] || this.deps.stateMachine.getFeature();
-    const planNumber = this.parsePlanNumber(parts[1]);
+    const planNumber = parsePlanNumber(parts[1]);
 
-    if (!feature || !this.isValidFeatureSlug(feature)) {
+    if (!feature || !isValidFeatureSlug(feature)) {
       streamer.error('Usage: /plan <feature-slug> [plan-number]');
       return;
     }
@@ -388,7 +161,7 @@ export class CommandRouter {
       return;
     }
 
-    if (!await this.transitionPhase('plan', feature, streamer)) return;
+    if (!await transitionPhase(this.deps, 'plan', feature, streamer)) return;
 
     const existingPlan = await this.deps.artifactManager.read<PlanArtifact>(feature, 'PLAN', planNumber);
     let planArtifact: PlanArtifact;
@@ -396,7 +169,7 @@ export class CommandRouter {
     let wrotePlan = false;
 
     if (existingPlan) {
-      const ensured = await this.ensurePlanTaskMemoryLinks(feature, planNumber, context.memoryEpicId, existingPlan);
+      const ensured = await ensurePlanTaskMemoryLinks(this.deps, feature, planNumber, context.memoryEpicId, existingPlan);
       planArtifact = ensured.plan;
       createdTasks = ensured.created;
       if (createdTasks > 0) {
@@ -408,7 +181,7 @@ export class CommandRouter {
         wrotePlan = true;
       }
     } else {
-      planArtifact = await this.generatePlanArtifact(feature, planNumber, context.memoryEpicId);
+      planArtifact = await generatePlanArtifact(this.deps, feature, planNumber, context.memoryEpicId);
       const writeResult = await this.deps.artifactManager.write(feature, 'PLAN', planArtifact, planNumber);
       if (!writeResult.ok) {
         streamer.error(`Failed to write PLAN artifact: ${writeResult.errors?.join('; ')}`);
@@ -418,7 +191,7 @@ export class CommandRouter {
       createdTasks = planArtifact.tasks.length;
     }
 
-    await this.memory('phase-set', { feature, phase: 'plan' });
+    await memory(this.deps, 'phase-set', { feature, phase: 'plan' });
     await this.deps.artifactManager.write(feature, 'CONTEXT', { ...context, status: 'planned' });
 
     streamer.heading(`Planning: ${feature}`);
@@ -442,9 +215,9 @@ export class CommandRouter {
   ): Promise<void> {
     const parts = args.trim().split(/\s+/).filter(Boolean);
     const feature = parts[0] || this.deps.stateMachine.getFeature();
-    const planNumber = this.parsePlanNumber(parts[1]);
+    const planNumber = parsePlanNumber(parts[1]);
 
-    if (!feature || !this.isValidFeatureSlug(feature)) {
+    if (!feature || !isValidFeatureSlug(feature)) {
       streamer.error('Usage: /implement <feature-slug> [plan-number]');
       return;
     }
@@ -459,12 +232,12 @@ export class CommandRouter {
       return;
     }
 
-    if (!await this.transitionPhase('implement', feature, streamer, { guardPlanNumber: planNumber })) return;
+    if (!await transitionPhase(this.deps, 'implement', feature, streamer, { guardPlanNumber: planNumber })) return;
 
     const taskResults: SummaryArtifact['tasks'] = [];
     for (const task of plan.tasks) {
-      await this.memory('claim', { id: task.memoryId, actor: 'implementer' });
-      await this.memory('report-done', { id: task.memoryId, actor: 'implementer' });
+      await memory(this.deps, 'claim', { id: task.memoryId, actor: 'implementer' });
+      await memory(this.deps, 'report-done', { id: task.memoryId, actor: 'implementer' });
 
       taskResults.push({
         taskId: task.memoryId,
@@ -493,7 +266,7 @@ export class CommandRouter {
       return;
     }
 
-    await this.memory('phase-set', { feature, phase: 'implement' });
+    await memory(this.deps, 'phase-set', { feature, phase: 'implement' });
 
     streamer.heading(`Implementing: ${feature}`);
     streamer.markdown(`Executed lifecycle for ${taskResults.length} task(s): claim -> report-done.\n\n`);
@@ -513,7 +286,7 @@ export class CommandRouter {
     let planToken: string | undefined;
 
     if (parts.length > 0) {
-      if (this.isValidFeatureSlug(parts[0])) {
+      if (isValidFeatureSlug(parts[0])) {
         targetFeature = parts[0];
         planToken = parts[1];
       } else if (/^\d+$/.test(parts[0]) && currentFeature) {
@@ -524,26 +297,26 @@ export class CommandRouter {
       }
     }
 
-    if (!targetFeature || !this.isValidFeatureSlug(targetFeature)) {
+    if (!targetFeature || !isValidFeatureSlug(targetFeature)) {
       streamer.error('Usage: /verify <feature-slug> [plan-number]');
       return;
     }
 
     let planNumber: number;
     if (planToken) {
-      const parsed = this.parsePlanNumber(planToken);
+      const parsed = parsePlanNumber(planToken);
       if (parsed === null) {
         streamer.error('Invalid plan number. Use an integer between 1 and 99.');
         return;
       }
       planNumber = parsed;
     } else {
-      planNumber = await this.detectLatestPlanNumber(targetFeature) ?? 1;
+      planNumber = await detectLatestPlanNumber(this.deps.artifactManager, targetFeature) ?? 1;
     }
 
-    if (!await this.transitionPhase('verify', targetFeature, streamer, { guardPlanNumber: planNumber })) return;
+    if (!await transitionPhase(this.deps, 'verify', targetFeature, streamer, { guardPlanNumber: planNumber })) return;
 
-    const workspaceRoot = this.getWorkspaceRoot();
+    const workspaceRoot = getWorkspaceRoot();
     const plan = await this.deps.artifactManager.read<PlanArtifact>(targetFeature, 'PLAN', planNumber);
     const commands = new Set<string>();
 
@@ -561,7 +334,7 @@ export class CommandRouter {
 
     const evidence: VerifyArtifact['evidence'] = [];
     for (const cmd of commands) {
-      const result = await this.runCommand(cmd, workspaceRoot);
+      const result = await runCommand(cmd, workspaceRoot);
       evidence.push({
         command: result.command,
         result: result.result,
@@ -584,7 +357,7 @@ export class CommandRouter {
       return;
     }
 
-    await this.memory('phase-set', { feature: targetFeature, phase: 'verify' });
+    await memory(this.deps, 'phase-set', { feature: targetFeature, phase: 'verify' });
 
     streamer.heading(`Verifying: ${targetFeature}`);
     streamer.markdown(`Plan ${String(planNumber).padStart(2, '0')} — executed ${evidence.length} verify command(s). Result: **${verifyArtifact.result.toUpperCase()}**\n\n`);
@@ -604,7 +377,7 @@ export class CommandRouter {
       return;
     }
 
-    if (!await this.transitionPhase('review', feature, streamer)) return;
+    if (!await transitionPhase(this.deps, 'review', feature, streamer)) return;
 
     const verify = await this.deps.artifactManager.read<VerifyArtifact>(feature, 'VERIFY');
     if (!verify) {
@@ -638,7 +411,7 @@ export class CommandRouter {
       return;
     }
 
-    await this.memory('phase-set', { feature, phase: 'review' });
+    await memory(this.deps, 'phase-set', { feature, phase: 'review' });
 
     streamer.heading(`Reviewing: ${feature}`);
     streamer.markdown(`Review decision: **${review.decision.toUpperCase()}**\n\n`);
@@ -658,10 +431,10 @@ export class CommandRouter {
       return;
     }
 
-    if (!await this.transitionPhase('ship', feature, streamer)) return;
+    if (!await transitionPhase(this.deps, 'ship', feature, streamer)) return;
 
-    const syncResult = await this.memory('sync', {});
-    await this.memory('phase-set', { feature, phase: 'ship' });
+    const syncResult = await memory(this.deps, 'sync', {});
+    await memory(this.deps, 'phase-set', { feature, phase: 'ship' });
 
     const context = await this.deps.artifactManager.read<ContextArtifact>(feature, 'CONTEXT');
     if (context) {
@@ -692,9 +465,9 @@ export class CommandRouter {
     }
 
     const feature = `quick-${Date.now().toString(36)}`;
-    if (!await this.transitionPhase('implement', feature, streamer)) return;
+    if (!await transitionPhase(this.deps, 'implement', feature, streamer)) return;
 
-    const issue = await this.memory('create', {
+    const issue = await memory(this.deps, 'create', {
       title,
       type: 'quick',
       feature,
@@ -702,9 +475,9 @@ export class CommandRouter {
       labels: ['quick'],
     }) as { id: string };
 
-    await this.memory('claim', { id: issue.id, actor: 'implementer' });
-    await this.memory('report-done', { id: issue.id, actor: 'implementer' });
-    await this.memory('close', { id: issue.id, reason: 'completed', actor: 'leader' });
+    await memory(this.deps, 'claim', { id: issue.id, actor: 'implementer' });
+    await memory(this.deps, 'report-done', { id: issue.id, actor: 'implementer' });
+    await memory(this.deps, 'close', { id: issue.id, reason: 'completed', actor: 'leader' });
 
     streamer.heading('Quick Task Executed');
     streamer.markdown(`Created and completed quick issue \`${issue.id}\`.\n\n`);
@@ -720,13 +493,13 @@ export class CommandRouter {
     const parts = args.trim().split(/\s+/).filter(Boolean);
     const subcommand = parts[0];
     const feature = parts[1] || this.deps.stateMachine.getFeature();
-    const planNumber = this.parsePlanNumber(parts[2]);
+    const planNumber = parsePlanNumber(parts[2]);
 
     if (subcommand !== 'implement' || !feature) {
       streamer.error('Usage: /team implement <feature-slug> [plan-number]');
       return;
     }
-    if (!this.isValidFeatureSlug(feature)) {
+    if (!isValidFeatureSlug(feature)) {
       streamer.error('Invalid feature slug. Use only letters, numbers, ".", "_" or "-".');
       return;
     }
@@ -741,10 +514,10 @@ export class CommandRouter {
       return;
     }
 
-    if (!await this.transitionPhase('implement', feature, streamer)) return;
+    if (!await transitionPhase(this.deps, 'implement', feature, streamer)) return;
 
     const runId = `team-${Date.now().toString(36)}`;
-    const workspaceRoot = this.getWorkspaceRoot();
+    const workspaceRoot = getWorkspaceRoot();
     const tasks = plan.tasks.map((task, index) => ({
       issueId: task.memoryId,
       branch: `team/${feature}/${task.memoryId}`,
@@ -752,7 +525,7 @@ export class CommandRouter {
       mergeOrder: index,
     }));
 
-    const setup = await this.memory('session-setup', {
+    const setup = await memory(this.deps, 'session-setup', {
       runId,
       feature,
       baseBranch: 'HEAD',
@@ -760,8 +533,8 @@ export class CommandRouter {
       tasks,
     });
 
-    const merge = await this.memory('session-merge', { runId });
-    const status = await this.memory('session-status', { runId });
+    const merge = await memory(this.deps, 'session-merge', { runId });
+    const status = await memory(this.deps, 'session-status', { runId });
 
     streamer.heading(`Team Implementation: ${feature}`);
     streamer.markdown(`Run ID: \`${runId}\`\n\n`);
@@ -813,8 +586,8 @@ export class CommandRouter {
     const phase = this.deps.stateMachine.getPhase();
     const feature = this.deps.stateMachine.getFeature();
 
-    const stats = await this.memory('stats', feature ? { feature } : {});
-    const prime = await this.memory('prime', feature ? { feature, limit: 5 } : { limit: 5 }, false);
+    const stats = await memory(this.deps, 'stats', feature ? { feature } : {});
+    const prime = await memory(this.deps, 'prime', feature ? { feature, limit: 5 } : { limit: 5 }, false);
 
     streamer.heading('Workflow Status');
     streamer.markdown(`**Phase:** ${phase}\n`);
@@ -836,8 +609,8 @@ export class CommandRouter {
     _token: vscode.CancellationToken,
   ): Promise<void> {
     const feature = this.deps.stateMachine.getFeature();
-    const checkpoint = await this.memory('checkpoint', feature ? { feature } : {});
-    const reconciled = await this.memory('session-reconcile', {});
+    const checkpoint = await memory(this.deps, 'checkpoint', feature ? { feature } : {});
+    const reconciled = await memory(this.deps, 'session-reconcile', {});
 
     streamer.heading('Workflow Resume');
     streamer.markdown('Reconciled session state and loaded checkpoint from memory backend.\n\n');
@@ -851,7 +624,7 @@ export class CommandRouter {
     _context: vscode.ChatContext,
     _token: vscode.CancellationToken,
   ): Promise<void> {
-    const synced = await this.memory('sync', {});
+    const synced = await memory(this.deps, 'sync', {});
     streamer.heading('Memory Sync');
     streamer.markdown('Exported memory data and staged `.cnogo/issues.jsonl`.\n\n');
     streamer.code('json', JSON.stringify(synced, null, 2));
@@ -871,7 +644,7 @@ export class CommandRouter {
     }
 
     const feature = this.deps.stateMachine.getFeature() ?? `debug-${Date.now().toString(36)}`;
-    const issue = await this.memory('create', {
+    const issue = await memory(this.deps, 'create', {
       title: `Debug: ${summary}`,
       description: summary,
       type: 'bug',
@@ -891,8 +664,8 @@ export class CommandRouter {
     _context: vscode.ChatContext,
     _token: vscode.CancellationToken,
   ): Promise<void> {
-    const workspaceRoot = this.getWorkspaceRoot();
-    const init = await this.memory('init', {});
+    const workspaceRoot = getWorkspaceRoot();
+    const init = await memory(this.deps, 'init', {});
 
     const featureDir = vscode.Uri.file(`${workspaceRoot}/docs/planning/work/features`);
     const quickDir = vscode.Uri.file(`${workspaceRoot}/docs/planning/work/quick`);
@@ -920,7 +693,7 @@ export class CommandRouter {
       return;
     }
 
-    const workspaceRoot = this.getWorkspaceRoot();
+    const workspaceRoot = getWorkspaceRoot();
     const slug = topic
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -970,7 +743,7 @@ export class CommandRouter {
     _context: vscode.ChatContext,
     _token: vscode.CancellationToken,
   ): Promise<void> {
-    const workspaceRoot = this.getWorkspaceRoot();
+    const workspaceRoot = getWorkspaceRoot();
 
     const checks: Array<{ name: string; ok: boolean; detail: string }> = [];
 
