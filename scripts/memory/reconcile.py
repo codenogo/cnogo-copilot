@@ -37,7 +37,7 @@ def _load_session_or_checkpoint(root: Path) -> WorktreeSession | None:
         if session_data is None:
             return None
         return WorktreeSession.from_dict(session_data)
-    except Exception:
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -50,7 +50,7 @@ def _branch_is_merged(branch: str, base_branch: str, root: Path) -> bool:
             capture_output=True,
         )
         return result.returncode == 0
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -70,7 +70,7 @@ def reconcile_session(root: Path) -> dict:
 
     try:
         session = _load_session_or_checkpoint(root)
-    except Exception:
+    except (OSError, ValueError):
         return summary
 
     if session is None:
@@ -79,7 +79,7 @@ def reconcile_session(root: Path) -> dict:
     # Late import to avoid circular imports
     try:
         from . import close, show, is_initialized
-    except Exception:
+    except ImportError:
         return summary
 
     if not is_initialized(root):
