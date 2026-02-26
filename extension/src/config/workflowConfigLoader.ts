@@ -1,17 +1,18 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import type { WorkflowConfig, DeepPartial } from '../types/index.js';
 
 /**
  * Loads and merges workflow configuration from WORKFLOW.json (project policy)
  * and VS Code settings.json (user preferences). VS Code settings take precedence.
  */
 export class WorkflowConfigLoader {
-  private config: Record<string, any> | null = null;
+  private config: WorkflowConfig | null = null;
 
   /**
    * Load configuration from WORKFLOW.json in the workspace.
    */
-  async load(): Promise<Record<string, any>> {
+  async load(): Promise<WorkflowConfig> {
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!workspaceRoot) {
       this.config = this.getDefaults();
@@ -21,10 +22,10 @@ export class WorkflowConfigLoader {
     const configPath = path.join(workspaceRoot, 'docs', 'planning', 'WORKFLOW.json');
     const uri = vscode.Uri.file(configPath);
 
-    let fileConfig: Record<string, any> = {};
+    let fileConfig: DeepPartial<WorkflowConfig> = {};
     try {
       const data = await vscode.workspace.fs.readFile(uri);
-      fileConfig = JSON.parse(Buffer.from(data).toString('utf-8'));
+      fileConfig = JSON.parse(Buffer.from(data).toString('utf-8')) as DeepPartial<WorkflowConfig>;
     } catch {
       // File not found or invalid, use defaults
     }
@@ -37,7 +38,7 @@ export class WorkflowConfigLoader {
   /**
    * Get the current config (cached). Call load() first.
    */
-  getConfig(): Record<string, any> {
+  getConfig(): WorkflowConfig {
     if (!this.config) {
       this.config = this.merge(this.getDefaults(), {}, this.getVSCodeOverrides());
     }
@@ -47,7 +48,7 @@ export class WorkflowConfigLoader {
   /**
    * Get VS Code setting overrides.
    */
-  private getVSCodeOverrides(): Record<string, any> {
+  private getVSCodeOverrides(): DeepPartial<WorkflowConfig> {
     const cfg = vscode.workspace.getConfiguration('cnogo');
     return {
       enforcement: {
@@ -75,7 +76,7 @@ export class WorkflowConfigLoader {
   /**
    * Default configuration values.
    */
-  private getDefaults(): Record<string, any> {
+  private getDefaults(): WorkflowConfig {
     return {
       version: 1,
       repoShape: 'auto',
@@ -84,6 +85,7 @@ export class WorkflowConfigLoader {
         outputCompaction: { enabled: true, maxLines: 120, failTailLines: 80, passLines: 30, dedupe: true },
         outputRecovery: { enabled: true, mode: 'failures' },
         tokenTelemetry: { enabled: true },
+        bootstrapContext: { enabled: true, rootClaudeWordMax: 500, workflowClaudeWordMax: 450, commandSetWordMax: 7000 },
         tokenBudgets: {
           enabled: true,
           commandWordMax: 400,
@@ -141,18 +143,18 @@ export class WorkflowConfigLoader {
    * Deep merge objects. Later sources override earlier ones.
    * Undefined values in later sources are skipped.
    */
-  private merge(...sources: Record<string, any>[]): Record<string, any> {
-    const result: Record<string, any> = {};
+  private merge(...sources: DeepPartial<WorkflowConfig>[]): WorkflowConfig {
+    const result: Record<string, unknown> = {};
     for (const source of sources) {
       for (const [key, value] of Object.entries(source)) {
         if (value === undefined || value === null) continue;
         if (typeof value === 'object' && !Array.isArray(value) && typeof result[key] === 'object' && !Array.isArray(result[key])) {
-          result[key] = this.merge(result[key], value);
+          result[key] = this.merge(result[key] as DeepPartial<WorkflowConfig>, value as DeepPartial<WorkflowConfig>);
         } else {
           result[key] = value;
         }
       }
     }
-    return result;
+    return result as unknown as WorkflowConfig;
   }
 }
