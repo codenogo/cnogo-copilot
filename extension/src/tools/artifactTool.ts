@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { ArtifactManager } from '../artifacts/artifactManager.js';
-import { ArtifactType } from '../types/index.js';
+import type { ArtifactType, ContextArtifact, PlanArtifact, SummaryArtifact, ReviewArtifact, VerifyArtifact } from '../types/index.js';
+
+type ArtifactData = ContextArtifact | PlanArtifact | SummaryArtifact | ReviewArtifact | VerifyArtifact;
 
 interface ArtifactInput {
   action: 'read' | 'write' | 'validate' | 'list' | 'render';
@@ -34,7 +36,7 @@ export class ArtifactTool implements vscode.LanguageModelTool<ArtifactInput> {
 
       case 'write': {
         if (!type || !data) return this.error('type and data are required for write');
-        const result = await this.manager.write(feature, type, data as any, planNumber);
+        const result = await this.manager.write(feature, type, data as unknown as ArtifactData, planNumber);
         if (!result.ok) return this.error(`Validation failed:\n${result.errors?.join('\n')}`);
         return this.text(`${type} artifact written for "${feature}"`);
       }

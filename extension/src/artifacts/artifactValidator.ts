@@ -1,4 +1,4 @@
-import Ajv, { ValidateFunction } from 'ajv';
+import Ajv2020, { ValidateFunction } from 'ajv/dist/2020.js';
 import { ArtifactType } from '../types/index.js';
 
 import contextSchema from './schemas/CONTEXT.schema.json';
@@ -9,11 +9,11 @@ import verifySchema from './schemas/VERIFY.schema.json';
 import workflowSchema from './schemas/WORKFLOW.schema.json';
 
 export class ArtifactValidator {
-  private readonly ajv: Ajv;
+  private readonly ajv: Ajv2020;
   private readonly validators: Map<string, ValidateFunction>;
 
   constructor() {
-    this.ajv = new Ajv({ allErrors: true, strict: false });
+    this.ajv = new Ajv2020({ allErrors: true, strict: false });
     this.validators = new Map();
 
     // Register all schemas

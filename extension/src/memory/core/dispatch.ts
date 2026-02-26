@@ -5,6 +5,8 @@ import type {
   MemoryIssueStatus,
   MemoryIssueState,
   MemoryIssueType,
+  DependencyType,
+  WorkflowPhase,
 } from './types.js';
 
 function getString(args: Record<string, unknown>, ...keys: string[]): string | undefined {
@@ -85,10 +87,24 @@ function normalizeState(value: string | undefined): MemoryIssueState | undefined
   return valid.includes(value as MemoryIssueState) ? (value as MemoryIssueState) : undefined;
 }
 
-function normalizeIssuePhase(value: string | undefined): 'discuss' | 'plan' | 'implement' | 'review' | 'ship' | undefined {
+type IssuePhase = 'discuss' | 'plan' | 'implement' | 'review' | 'ship';
+
+function normalizeIssuePhase(value: string | undefined): IssuePhase | undefined {
   if (!value) return undefined;
-  const valid = ['discuss', 'plan', 'implement', 'review', 'ship'];
-  return valid.includes(value) ? (value as 'discuss' | 'plan' | 'implement' | 'review' | 'ship') : undefined;
+  const valid: IssuePhase[] = ['discuss', 'plan', 'implement', 'review', 'ship'];
+  return valid.includes(value as IssuePhase) ? (value as IssuePhase) : undefined;
+}
+
+function normalizeWorkflowPhase(value: string | undefined): Exclude<WorkflowPhase, 'idle'> | undefined {
+  if (!value) return undefined;
+  const valid: Exclude<WorkflowPhase, 'idle'>[] = ['discuss', 'plan', 'implement', 'verify', 'review', 'ship'];
+  return valid.includes(value as Exclude<WorkflowPhase, 'idle'>) ? (value as Exclude<WorkflowPhase, 'idle'>) : undefined;
+}
+
+function normalizeDependencyType(value: string | undefined): DependencyType | undefined {
+  if (!value) return undefined;
+  const valid: DependencyType[] = ['blocks', 'parent-child', 'related', 'discovered-from'];
+  return valid.includes(value as DependencyType) ? (value as DependencyType) : undefined;
 }
 
 function parseTasksArg(raw: unknown): Array<{ issueId: string; branch: string; worktreePath: string; mergeOrder: number }> {
@@ -143,7 +159,7 @@ export async function dispatchMemoryCommand(engine: MemoryEngine, input: MemoryC
           feature: getString(args, 'feature', 'featureSlug'),
           planNumber: getString(args, 'plan', 'planNumber'),
           parentId: getString(args, 'parent', 'parentId'),
-          phase: normalizeIssuePhase(getString(args, 'phase')) as any,
+          phase: normalizeIssuePhase(getString(args, 'phase')),
           labels: getStringArray(args, 'labels'),
           metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined) as Record<string, unknown> | undefined,
         });
@@ -209,7 +225,7 @@ export async function dispatchMemoryCommand(engine: MemoryEngine, input: MemoryC
           ownerActor: getString(args, 'owner', 'ownerActor'),
           status: normalizeStatus(getString(args, 'status')),
           state: normalizeState(getString(args, 'state')),
-          phase: normalizeIssuePhase(getString(args, 'phase')) as any,
+          phase: normalizeIssuePhase(getString(args, 'phase')),
           metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined) as Record<string, unknown> | undefined,
           actor: getString(args, 'actor'),
         });
@@ -272,7 +288,7 @@ export async function dispatchMemoryCommand(engine: MemoryEngine, input: MemoryC
         data = engine.addDependency({
           issueId,
           dependsOnId,
-          depType: (getString(args, 'depType', 'type') as any) ?? 'blocks',
+          depType: normalizeDependencyType(getString(args, 'depType', 'type')) ?? 'blocks',
         });
         break;
       }
@@ -294,11 +310,11 @@ export async function dispatchMemoryCommand(engine: MemoryEngine, input: MemoryC
 
       case 'phase-set': {
         const feature = getString(args, 'feature', 'featureSlug');
-        const phase = getString(args, 'phase');
+        const phase = normalizeWorkflowPhase(getString(args, 'phase'));
         if (!feature || !phase) throw new Error('feature and phase are required');
         data = engine.phaseSet({
           feature,
-          phase: phase as any,
+          phase,
         });
         break;
       }
