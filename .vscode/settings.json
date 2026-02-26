@@ -1,0 +1,5 @@
+{
+  "cnogo.tddMode": "error",
+  "cnogo.maxTasksPerPlan": 3,
+  "cnogo.agentTeams.enabled": true
+}

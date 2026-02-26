@@ -1,0 +1,172 @@
+{
+  "name": "cnogo-copilot",
+  "displayName": "cnogo Copilot",
+  "version": "0.1.0",
+  "publisher": "cnogo",
+  "description": "Multi-agent workflow orchestration for VS Code",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "activationEvents": [
+    "onChatParticipant:meridian.workflow"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "chatParticipants": [
+      {
+        "id": "meridian.workflow",
+        "name": "meridian",
+        "fullName": "Meridian Workflow",
+        "description": "Multi-agent workflow orchestration",
+        "isSticky": true,
+        "commands": [
+          {
+            "name": "discuss",
+            "description": "Start feature discussion"
+          },
+          {
+            "name": "plan",
+            "description": "Create implementation plan"
+          },
+          {
+            "name": "implement",
+            "description": "Execute implementation"
+          },
+          {
+            "name": "verify",
+            "description": "Run verification"
+          },
+          {
+            "name": "review",
+            "description": "Code review"
+          },
+          {
+            "name": "ship",
+            "description": "Ship to production"
+          },
+          {
+            "name": "quick",
+            "description": "Fast path for simple tasks"
+          },
+          {
+            "name": "team",
+            "description": "Multi-agent team execution"
+          },
+          {
+            "name": "spawn",
+            "description": "Spawn specialist agent"
+          },
+          {
+            "name": "status",
+            "description": "Show workflow status"
+          },
+          {
+            "name": "resume",
+            "description": "Resume workflow from memory/session state"
+          },
+          {
+            "name": "sync",
+            "description": "Sync memory export and stage issues.jsonl"
+          },
+          {
+            "name": "debug",
+            "description": "Debug an error"
+          },
+          {
+            "name": "init",
+            "description": "Initialize workspace"
+          },
+          {
+            "name": "research",
+            "description": "Research a topic"
+          },
+          {
+            "name": "doctor",
+            "description": "Health check"
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "cnogo Copilot",
+      "properties": {
+        "cnogo.tddMode": {
+          "type": "string",
+          "default": "error",
+          "enum": [
+            "off",
+            "warn",
+            "error"
+          ],
+          "description": "TDD enforcement mode"
+        },
+        "cnogo.maxTasksPerPlan": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 5
+        },
+        "cnogo.agentTeams.enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "cnogo.agentTeams.maxParallelWorkers": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 8
+        },
+        "cnogo.tokenBudgets.planWordMax": {
+          "type": "number",
+          "default": 1200
+        },
+        "cnogo.tokenBudgets.contextWordMax": {
+          "type": "number",
+          "default": 1300
+        },
+        "cnogo.tokenBudgets.reviewWordMax": {
+          "type": "number",
+          "default": 1400
+        },
+        "cnogo.tokenBudgets.summaryWordMax": {
+          "type": "number",
+          "default": 900
+        },
+        "cnogo.hooks.dangerousCommandBlocking": {
+          "type": "boolean",
+          "default": true
+        },
+        "cnogo.hooks.secretScanning": {
+          "type": "boolean",
+          "default": true
+        },
+        "cnogo.review.minScore": {
+          "type": "number",
+          "default": 8,
+          "minimum": 0,
+          "maximum": 14
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "tsc --noEmit",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.100.0",
+    "@vscode/test-electron": "^2.5.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  },
+  "dependencies": {
+    "ajv": "^8.17.0",
+    "better-sqlite3": "^11.10.0"
+  }
+}

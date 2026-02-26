@@ -1,0 +1,109 @@
+{
+  "automated": [
+    {
+      "name": "lint",
+      "result": "skipped"
+    },
+    {
+      "name": "types",
+      "result": "skipped"
+    },
+    {
+      "name": "tests",
+      "result": "skipped"
+    }
+  ],
+  "blockers": [],
+  "branch": "",
+  "feature": null,
+  "invariants": {
+    "findings": [],
+    "summary": {
+      "fail": 0,
+      "total": 0,
+      "warn": 0
+    }
+  },
+  "packages": [
+    {
+      "checks": [
+        {
+          "cmd": null,
+          "name": "lint",
+          "result": "skipped"
+        },
+        {
+          "cmd": null,
+          "name": "typecheck",
+          "result": "skipped"
+        },
+        {
+          "cmd": "npm test --silent",
+          "name": "test",
+          "reason": "no changed files for package",
+          "result": "skipped"
+        }
+      ],
+      "kind": "node",
+      "name": "cnogo-copilot",
+      "path": "."
+    },
+    {
+      "checks": [
+        {
+          "cmd": "npm run -s lint",
+          "name": "lint",
+          "reason": "no changed files for package",
+          "result": "skipped"
+        },
+        {
+          "cmd": "npx tsc --noEmit",
+          "name": "typecheck",
+          "reason": "no changed files for package",
+          "result": "skipped"
+        },
+        {
+          "cmd": "npm test --silent",
+          "name": "test",
+          "reason": "no changed files for package",
+          "result": "skipped"
+        }
+      ],
+      "kind": "node",
+      "name": "extension",
+      "path": "extension"
+    }
+  ],
+  "patternCompliance": [],
+  "performanceFindings": [],
+  "principleNotes": [],
+  "schemaVersion": 4,
+  "securityFindings": [],
+  "stageReviews": [
+    {
+      "evidence": [],
+      "findings": [],
+      "notes": "",
+      "stage": "spec-compliance",
+      "status": "pending"
+    },
+    {
+      "evidence": [],
+      "findings": [],
+      "notes": "",
+      "stage": "code-quality",
+      "status": "pending"
+    }
+  ],
+  "timestamp": "2026-02-26T23:21:34Z",
+  "tokenTelemetry": {
+    "checksRun": 0,
+    "checksSkipped": 6,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "savedTokens": 0,
+    "savingsPct": 0.0
+  },
+  "verdict": "warn",
+  "warnings": []
+}

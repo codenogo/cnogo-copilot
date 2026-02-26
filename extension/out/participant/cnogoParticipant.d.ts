@@ -1,0 +1,10 @@
+import * as vscode from 'vscode';
+import { WorkflowStateMachine } from '../orchestrator/workflowStateMachine.js';
+import { ArtifactManager } from '../artifacts/artifactManager.js';
+import { HookManager } from '../hooks/hookManager.js';
+import { TokenBudgetManager } from '../budget/tokenBudgetManager.js';
+import { HandoffManager } from '../orchestrator/handoffManager.js';
+import { SessionTracker } from '../orchestrator/sessionTracker.js';
+import { ProgressDashboard } from '../dashboard/progressDashboard.js';
+import type { MemoryService } from '../memory/memoryService.js';
+export declare function registerCnogoParticipant(context: vscode.ExtensionContext, stateMachine: WorkflowStateMachine, artifactManager: ArtifactManager, hookManager: HookManager, budgetManager: TokenBudgetManager, handoffManager: HandoffManager, sessionTracker: SessionTracker, dashboard: ProgressDashboard, memoryService: MemoryService): vscode.Disposable;

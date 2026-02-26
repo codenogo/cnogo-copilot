@@ -1,0 +1,133 @@
+import { AddDependencyInput, CreateIssueInput, ExportInput, ImportInput, ListIssuesInput, MemoryIssueState, MemoryIssueStatus, MemoryIssueType, PhaseGetInput, PhaseSetInput, SessionCleanupInput, SessionMergeInput, SessionSetupInput, SessionStatusInput, StalledQueryInput, UpdateIssueInput } from './types.js';
+interface IssueView {
+    id: string;
+    title: string;
+    description: string;
+    issueType: MemoryIssueType;
+    status: MemoryIssueStatus;
+    state: MemoryIssueState;
+    priority: number;
+    feature: string;
+    planNumber: string;
+    phase: string;
+    assignee: string;
+    ownerActor: string;
+    closeReason: string;
+    metadata: Record<string, unknown>;
+    createdAt: string;
+    updatedAt: string;
+    closedAt: string;
+    labels: string[];
+    deps: Array<{
+        issueId: string;
+        dependsOnId: string;
+        depType: string;
+    }>;
+    blocksIssues: string[];
+}
+interface SessionStatusView {
+    session: {
+        id: string;
+        runId: string;
+        feature: string;
+        baseBranch: string;
+        targetBranch: string;
+        status: string;
+        mergeOrder: string[];
+        mergedIndex: number;
+        conflictIndex: number;
+        conflictFiles: string[];
+        resolvedTier: number;
+        createdAt: string;
+        updatedAt: string;
+        cleanedAt: string;
+    };
+    items: Array<{
+        id: number;
+        issueId: string;
+        branch: string;
+        worktreePath: string;
+        mergeOrder: number;
+        status: string;
+        mergedAt: string;
+        conflictFiles: string[];
+        resolvedTier: number;
+    }>;
+    events: Array<{
+        id: number;
+        eventType: string;
+        data: Record<string, unknown>;
+        createdAt: string;
+    }>;
+}
+export declare class MemoryEngine {
+    private readonly workspaceRoot;
+    private readonly db;
+    private readonly issuesRepo;
+    private readonly dependencyRepo;
+    private readonly eventRepo;
+    private readonly labelRepo;
+    private readonly blockedCacheRepo;
+    private readonly phaseRepo;
+    private readonly sessionRepo;
+    private readonly stateManager;
+    private readonly dependencyEngine;
+    constructor(workspaceRoot: string);
+    health(): Record<string, unknown>;
+    dispose(): void;
+    init(): Record<string, unknown>;
+    create(input: CreateIssueInput): IssueView;
+    show(id: string): IssueView;
+    list(input: ListIssuesInput): IssueView[];
+    update(input: UpdateIssueInput): IssueView;
+    claim(id: string, actor: string): IssueView;
+    reportDone(id: string, actor: string): IssueView;
+    close(id: string, reason: string, actor: string): IssueView;
+    release(id: string, actor: string): IssueView;
+    history(id: string, limit: number): Array<{
+        id: number;
+        eventType: string;
+        actor: string;
+        data: Record<string, unknown>;
+        createdAt: string;
+    }>;
+    takeover(id: string, to: string, reason: string, actor: string): IssueView;
+    ready(input?: ListIssuesInput): IssueView[];
+    prime(input?: {
+        feature?: string;
+        limit?: number;
+    }): string;
+    stats(feature?: string): Record<string, number>;
+    stalled(input?: StalledQueryInput): IssueView[];
+    checkpoint(feature?: string): Record<string, unknown>;
+    addDependency(input: AddDependencyInput): Record<string, unknown>;
+    graph(feature?: string): Record<string, unknown>;
+    cycles(feature?: string): string[][];
+    phaseGet(input: PhaseGetInput): Record<string, unknown>;
+    phaseSet(input: PhaseSetInput): Record<string, unknown>;
+    exportJsonl(input?: ExportInput): Record<string, unknown>;
+    importJsonl(input?: ImportInput): Record<string, unknown>;
+    sync(input?: ExportInput): Record<string, unknown>;
+    sessionSetup(input: SessionSetupInput): SessionStatusView;
+    sessionStatus(input: SessionStatusInput): SessionStatusView;
+    sessionMerge(input: SessionMergeInput): Record<string, unknown>;
+    sessionCleanup(input: SessionCleanupInput): Record<string, unknown>;
+    sessionReconcile(): Record<string, unknown>;
+    private toIssueView;
+    private rebuildDerivedState;
+    private graphSnapshot;
+    private rebuildDependencyEngine;
+    private generateIssueId;
+    private collectExportRows;
+    private upsertImportedRow;
+    private runGit;
+    private getGitConflictFiles;
+    private isGitRepository;
+    private listKnownWorktrees;
+    private prepareSessionWorktrees;
+    private toSessionStatusView;
+    private toSessionItem;
+}
+export declare function formatMemoryOutput(data: unknown, asJson: boolean): string;
+export declare function safeStringifyData(value: unknown): string;
+export {};

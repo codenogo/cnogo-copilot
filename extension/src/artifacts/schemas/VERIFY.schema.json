@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cnogo://schemas/VERIFY",
+  "title": "cnogo Verify Artifact",
+  "type": "object",
+  "required": ["schemaVersion", "feature", "generatedAt", "result", "evidence"],
+  "properties": {
+    "schemaVersion": {"type": "integer", "const": 2},
+    "feature": {"type": "string", "minLength": 1},
+    "generatedAt": {"type": "string", "format": "date-time"},
+    "result": {"type": "string", "enum": ["pass", "fail"]},
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["command", "result"],
+        "properties": {
+          "command": {"type": "string"},
+          "result": {"type": "string", "enum": ["pass", "fail"]},
+          "output": {"type": "string"}
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

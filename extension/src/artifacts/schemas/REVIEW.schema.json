@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cnogo://schemas/REVIEW",
+  "title": "cnogo Review Artifact",
+  "type": "object",
+  "required": ["schemaVersion", "feature", "generatedAt", "stage1", "stage2", "decision"],
+  "properties": {
+    "schemaVersion": {"type": "integer", "const": 2},
+    "feature": {"type": "string", "minLength": 1},
+    "generatedAt": {"type": "string", "format": "date-time"},
+    "stage1": {
+      "type": "object",
+      "required": ["status", "findings"],
+      "properties": {
+        "status": {"type": "string", "enum": ["pass", "fail"]},
+        "findings": {"type": "array", "items": {"type": "object", "required": ["file", "severity", "message"], "properties": {"file": {"type": "string"}, "line": {"type": "integer"}, "severity": {"type": "string", "enum": ["error", "warning", "info"]}, "message": {"type": "string"}, "axis": {"type": "string"}}}}
+      }
+    },
+    "stage2": {
+      "type": "object",
+      "required": ["status", "findings"],
+      "properties": {
+        "status": {"type": "string", "enum": ["pass", "fail"]},
+        "score": {"type": "integer", "minimum": 0, "maximum": 14},
+        "findings": {"type": "array", "items": {"type": "object", "required": ["file", "severity", "message"], "properties": {"file": {"type": "string"}, "line": {"type": "integer"}, "severity": {"type": "string", "enum": ["error", "warning", "info"]}, "message": {"type": "string"}, "axis": {"type": "string"}}}}
+      }
+    },
+    "decision": {"type": "string", "enum": ["pass", "fail"]},
+    "blockingReasons": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

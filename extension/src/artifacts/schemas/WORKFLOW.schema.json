@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cnogo://schemas/WORKFLOW",
+  "title": "cnogo Workflow Configuration",
+  "type": "object",
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer"},
+    "repoShape": {"type": "string"},
+    "performance": {"type": "object"},
+    "research": {"type": "object", "properties": {"mode": {"type": "string"}, "minSources": {"type": "integer"}}},
+    "enforcement": {
+      "type": "object",
+      "properties": {
+        "tddMode": {"type": "string", "enum": ["off", "warn", "error"]},
+        "verificationBeforeCompletion": {"type": "string", "enum": ["off", "warn", "error"]},
+        "taskOwnership": {"type": "string", "enum": ["off", "warn", "error"]},
+        "twoStageReview": {"type": "string", "enum": ["off", "warn", "error"]}
+      }
+    },
+    "freshness": {"type": "object"},
+    "invariants": {"type": "object"},
+    "cascadePatterns": {"type": "array"},
+    "agentTeams": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "delegateMode": {"type": "boolean"},
+        "staleIndicatorMinutes": {"type": "integer"},
+        "maxTakeoversPerTask": {"type": "integer"},
+        "worktreeMode": {"type": "string"}
+      }
+    }
+  }
+}

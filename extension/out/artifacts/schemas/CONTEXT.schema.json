@@ -1,0 +1,20 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "cnogo://schemas/CONTEXT",
+    "title": "cnogo Context Artifact",
+    "type": "object",
+    "required": ["schemaVersion", "feature", "title", "discussedAt", "memoryEpicId", "status"],
+    "properties": {
+        "schemaVersion": { "type": "integer", "const": 2 },
+        "feature": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "discussedAt": { "type": "string", "format": "date-time" },
+        "memoryEpicId": { "type": "string", "pattern": "^cn-[a-z0-9]+(\\.[0-9]+)*$" },
+        "status": { "type": "string", "enum": ["discussed", "planned", "implemented", "verified", "reviewed", "shipped"] },
+        "decisions": { "type": "array", "items": { "type": "object", "required": ["question", "answer", "rationale"], "properties": { "question": { "type": "string" }, "answer": { "type": "string" }, "rationale": { "type": "string" } } } },
+        "requirements": { "type": "array", "items": { "type": "string" } },
+        "constraints": { "type": "array", "items": { "type": "string" } },
+        "outOfScope": { "type": "array", "items": { "type": "string" } }
+    },
+    "additionalProperties": false
+}
