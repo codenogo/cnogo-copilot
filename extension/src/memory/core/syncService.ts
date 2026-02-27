@@ -81,6 +81,7 @@ export class SyncService {
       }
     });
     tx();
+    this.rebuildChildCountersFromIssues();
 
     this.rebuildDerivedState();
 
@@ -120,24 +121,29 @@ export class SyncService {
   }
 
   private collectExportRows(): Array<{ table: string; row: Record<string, unknown> }> {
+    const toRow = <T extends object>(obj: T): Record<string, unknown> => obj as unknown as Record<string, unknown>;
     const rows: Array<{ table: string; row: Record<string, unknown> }> = [];
 
     for (const issue of this.issuesRepo.listAll()) {
-      rows.push({ table: 'issues', row: issue as unknown as Record<string, unknown> });
+      rows.push({ table: 'issues', row: toRow(issue) });
     }
     for (const dep of this.dependencyRepo.list()) {
-      rows.push({ table: 'dependencies', row: dep as unknown as Record<string, unknown> });
+      rows.push({ table: 'dependencies', row: toRow(dep) });
     }
     for (const event of this.eventRepo.listAll()) {
-      rows.push({ table: 'events', row: event as unknown as Record<string, unknown> });
+      rows.push({ table: 'events', row: toRow(event) });
     }
     for (const label of this.labelRepo.listAll()) {
-      rows.push({ table: 'labels', row: label as unknown as Record<string, unknown> });
+      rows.push({ table: 'labels', row: toRow(label) });
     }
 
     const phases = this.db.prepare('SELECT * FROM feature_phases ORDER BY feature_slug ASC').all() as Record<string, unknown>[];
     for (const row of phases) {
       rows.push({ table: 'feature_phases', row });
+    }
+    const childCounters = this.db.prepare('SELECT * FROM child_counters ORDER BY parent_id ASC').all() as Record<string, unknown>[];
+    for (const row of childCounters) {
+      rows.push({ table: 'child_counters', row });
     }
 
     const sessions = this.db.prepare('SELECT * FROM worktree_sessions ORDER BY created_at ASC').all() as Record<string, unknown>[];
@@ -153,6 +159,34 @@ export class SyncService {
     const worktreeEvents = this.db.prepare('SELECT * FROM worktree_events ORDER BY id ASC').all() as Record<string, unknown>[];
     for (const row of worktreeEvents) {
       rows.push({ table: 'worktree_events', row });
+    }
+    const runs = this.db.prepare('SELECT * FROM runs ORDER BY started_at ASC, id ASC').all() as Record<string, unknown>[];
+    for (const row of runs) {
+      rows.push({ table: 'runs', row });
+    }
+    const agentSessions = this.db
+      .prepare('SELECT * FROM agent_sessions ORDER BY started_at ASC, id ASC')
+      .all() as Record<string, unknown>[];
+    for (const row of agentSessions) {
+      rows.push({ table: 'agent_sessions', row });
+    }
+    const orchestratorEvents = this.db
+      .prepare('SELECT * FROM orchestrator_events ORDER BY id ASC')
+      .all() as Record<string, unknown>[];
+    for (const row of orchestratorEvents) {
+      rows.push({ table: 'orchestrator_events', row });
+    }
+    const agentMessages = this.db
+      .prepare('SELECT * FROM agent_messages ORDER BY created_at ASC, id ASC')
+      .all() as Record<string, unknown>[];
+    for (const row of agentMessages) {
+      rows.push({ table: 'agent_messages', row });
+    }
+    const runCheckpoints = this.db
+      .prepare('SELECT * FROM run_checkpoints ORDER BY id ASC')
+      .all() as Record<string, unknown>[];
+    for (const row of runCheckpoints) {
+      rows.push({ table: 'run_checkpoints', row });
     }
 
     return rows;
@@ -237,21 +271,33 @@ export class SyncService {
           .run(row);
         break;
 
+      case 'child_counters':
+        this.db
+          .prepare(`
+            INSERT INTO child_counters(parent_id, next_child)
+            VALUES(@parent_id, @next_child)
+            ON CONFLICT(parent_id) DO UPDATE SET
+              next_child = excluded.next_child
+          `)
+          .run(row);
+        break;
+
       case 'worktree_sessions':
         this.db
           .prepare(`
             INSERT INTO worktree_sessions(
-              id, run_id, feature_slug, base_branch, target_branch,
+              id, run_id, feature_slug, base_branch, base_commit, target_branch,
               merge_order, status, created_at, updated_at,
               merged_index, conflict_index, conflict_files, resolved_tier, cleaned_at
             ) VALUES(
-              @id, @run_id, @feature_slug, @base_branch, @target_branch,
+              @id, @run_id, @feature_slug, @base_branch, @base_commit, @target_branch,
               @merge_order, @status, @created_at, @updated_at,
               @merged_index, @conflict_index, @conflict_files, @resolved_tier, @cleaned_at
             )
             ON CONFLICT(run_id) DO UPDATE SET
               feature_slug = excluded.feature_slug,
               base_branch = excluded.base_branch,
+              base_commit = excluded.base_commit,
               target_branch = excluded.target_branch,
               merge_order = excluded.merge_order,
               status = excluded.status,
@@ -299,8 +345,134 @@ export class SyncService {
           .run(row);
         break;
 
+      case 'runs':
+        this.db
+          .prepare(`
+            INSERT INTO runs(
+              id, feature_slug, mode, command, status, started_at, completed_at, metadata
+            ) VALUES(
+              @id, @feature_slug, @mode, @command, @status, @started_at, @completed_at, @metadata
+            )
+            ON CONFLICT(id) DO UPDATE SET
+              feature_slug = excluded.feature_slug,
+              mode = excluded.mode,
+              command = excluded.command,
+              status = excluded.status,
+              started_at = excluded.started_at,
+              completed_at = excluded.completed_at,
+              metadata = excluded.metadata
+          `)
+          .run(row);
+        break;
+
+      case 'agent_sessions':
+        this.db
+          .prepare(`
+            INSERT INTO agent_sessions(
+              id, run_id, agent_name, capability, task_id, parent_agent, state, turns,
+              started_at, last_activity_at, completed_at, metadata
+            ) VALUES(
+              @id, @run_id, @agent_name, @capability, @task_id, @parent_agent, @state, @turns,
+              @started_at, @last_activity_at, @completed_at, @metadata
+            )
+            ON CONFLICT(id) DO UPDATE SET
+              run_id = excluded.run_id,
+              agent_name = excluded.agent_name,
+              capability = excluded.capability,
+              task_id = excluded.task_id,
+              parent_agent = excluded.parent_agent,
+              state = excluded.state,
+              turns = excluded.turns,
+              started_at = excluded.started_at,
+              last_activity_at = excluded.last_activity_at,
+              completed_at = excluded.completed_at,
+              metadata = excluded.metadata
+          `)
+          .run(row);
+        break;
+
+      case 'orchestrator_events':
+        this.db
+          .prepare(`
+            INSERT OR IGNORE INTO orchestrator_events(
+              id, run_id, session_id, agent_name, event_type, level, data, created_at
+            ) VALUES(
+              @id, @run_id, @session_id, @agent_name, @event_type, @level, @data, @created_at
+            )
+          `)
+          .run(row);
+        break;
+
+      case 'agent_messages':
+        this.db
+          .prepare(`
+            INSERT INTO agent_messages(
+              id, run_id, from_agent, to_agent, subject, body, status, created_at, read_at, metadata
+            ) VALUES(
+              @id, @run_id, @from_agent, @to_agent, @subject, @body, @status, @created_at, @read_at, @metadata
+            )
+            ON CONFLICT(id) DO UPDATE SET
+              run_id = excluded.run_id,
+              from_agent = excluded.from_agent,
+              to_agent = excluded.to_agent,
+              subject = excluded.subject,
+              body = excluded.body,
+              status = excluded.status,
+              created_at = excluded.created_at,
+              read_at = excluded.read_at,
+              metadata = excluded.metadata
+          `)
+          .run(row);
+        break;
+
+      case 'run_checkpoints':
+        this.db
+          .prepare(`
+            INSERT OR IGNORE INTO run_checkpoints(
+              id, run_id, feature_slug, command, step, checkpoint_type, payload, created_at
+            ) VALUES(
+              @id, @run_id, @feature_slug, @command, @step, @checkpoint_type, @payload, @created_at
+            )
+          `)
+          .run(row);
+        break;
+
       default:
         break;
     }
+  }
+
+  private rebuildChildCountersFromIssues(): void {
+    const rows = this.db
+      .prepare(`
+        SELECT issue_id, depends_on_id
+          FROM dependencies
+         WHERE dep_type = 'parent-child'
+      `)
+      .all() as Array<{ issue_id: string; depends_on_id: string }>;
+    const nextByParent = new Map<string, number>();
+
+    for (const row of rows) {
+      const parentId = row.depends_on_id;
+      const childId = row.issue_id;
+      if (!childId.startsWith(`${parentId}.`)) continue;
+
+      const suffix = childId.slice(parentId.length + 1);
+      const childSegment = suffix.split('.')[0] ?? '';
+      const childNumber = Number.parseInt(childSegment, 10);
+      if (!Number.isInteger(childNumber) || childNumber < 1) continue;
+
+      const existingNext = nextByParent.get(parentId) ?? 1;
+      nextByParent.set(parentId, Math.max(existingNext, childNumber + 1));
+    }
+
+    const tx = this.db.transaction(() => {
+      this.db.prepare('DELETE FROM child_counters').run();
+      const insert = this.db.prepare('INSERT INTO child_counters(parent_id, next_child) VALUES(?, ?)');
+      for (const [parentId, nextChild] of nextByParent.entries()) {
+        insert.run(parentId, nextChild);
+      }
+    });
+    tx();
   }
 }

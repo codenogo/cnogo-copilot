@@ -15,9 +15,9 @@ interface MemoryIssueDetails {
   deps?: Array<{ depType?: string; dependsOnId?: string }>;
 }
 
-export async function memory(deps: MemoryDeps, command: string, args: Record<string, unknown> = {}, json: boolean = true): Promise<unknown> {
+export async function memory(deps: MemoryDeps, command: MemoryCommandName, args: Record<string, unknown> = {}, json: boolean = true): Promise<unknown> {
   const result = await deps.memoryService.execute({
-    command: command as MemoryCommandName,
+    command,
     args,
     json,
   });

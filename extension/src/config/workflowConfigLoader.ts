@@ -144,15 +144,22 @@ export class WorkflowConfigLoader {
    * Undefined values in later sources are skipped.
    */
   private merge(...sources: DeepPartial<WorkflowConfig>[]): WorkflowConfig {
-    const result: Record<string, unknown> = {};
+    const result: DeepPartial<WorkflowConfig> = {};
     for (const source of sources) {
-      for (const [key, value] of Object.entries(source)) {
+      for (const [key, value] of Object.entries(source) as Array<[keyof WorkflowConfig, unknown]>) {
         if (value === undefined || value === null) continue;
-        if (typeof value === 'object' && !Array.isArray(value) && typeof result[key] === 'object' && !Array.isArray(result[key])) {
-          result[key] = this.merge(result[key] as DeepPartial<WorkflowConfig>, value as DeepPartial<WorkflowConfig>);
+        const existing = result[key];
+        if (typeof value === 'object' && !Array.isArray(value) && typeof existing === 'object' && !Array.isArray(existing) && existing !== null) {
+          (result as Record<string, unknown>)[key] = this.merge(existing as DeepPartial<WorkflowConfig>, value as DeepPartial<WorkflowConfig>);
         } else {
-          result[key] = value;
+          (result as Record<string, unknown>)[key] = value;
         }
+      }
+    }
+    const required: Array<keyof WorkflowConfig> = ['version', 'repoShape', 'performance', 'enforcement', 'agentTeams', 'review'];
+    for (const key of required) {
+      if (result[key] === undefined) {
+        throw new Error(`WorkflowConfig merge result is missing required field: ${key}`);
       }
     }
     return result as unknown as WorkflowConfig;

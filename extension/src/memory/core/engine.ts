@@ -1,16 +1,34 @@
 import { MemoryDb } from './db.js';
 import {
   AddDependencyInput,
+  RemoveDependencyInput,
+  AgentMessageListInput,
+  AgentMessageReadInput,
+  AgentMessageRow,
+  AgentMessageSendInput,
+  AgentMessageStatus,
+  AgentSessionCompleteInput,
+  AgentSessionStartInput,
+  AgentSessionUpdateInput,
   CreateIssueInput,
   ExportInput,
   ImportInput,
   ListIssuesInput,
+  OrchestratorEventInput,
   MemoryIssueRow,
   MemoryIssueState,
   MemoryIssueStatus,
   MemoryIssueType,
+  OrchestratorEventLevel,
+  RunCompleteInput,
+  CheckpointQueryInput,
+  CheckpointStoreInput,
   PhaseGetInput,
   PhaseSetInput,
+  RecoveryCheckpointRow,
+  RunStartInput,
+  ResumeBootstrapInput,
+  SessionReconcileInput,
   SessionCleanupInput,
   SessionMergeInput,
   SessionSetupInput,
@@ -25,6 +43,9 @@ import { LabelRepository } from './repositories/labelRepository.js';
 import { BlockedCacheRepository } from './repositories/blockedCacheRepository.js';
 import { FeaturePhaseRepository } from './repositories/featurePhaseRepository.js';
 import { SessionRepository } from './repositories/sessionRepository.js';
+import { OrchestratorRepository } from './repositories/orchestratorRepository.js';
+import { CheckpointRepository } from './repositories/checkpointRepository.js';
+import { AgentMessageRepository } from './repositories/agentMessageRepository.js';
 import { parseJson, stringifyJson } from './repositories/shared.js';
 import { TaskStateManager } from '../../tasks/taskStateManager.js';
 import { TaskDependencyEngine } from '../../tasks/taskDependencyEngine.js';
@@ -60,6 +81,7 @@ interface SessionStatusView {
     runId: string;
     feature: string;
     baseBranch: string;
+    baseCommit: string;
     targetBranch: string;
     status: string;
     mergeOrder: string[];
@@ -88,6 +110,67 @@ interface SessionStatusView {
     data: Record<string, unknown>;
     createdAt: string;
   }>;
+}
+
+interface RunView {
+  id: string;
+  feature: string;
+  mode: 'solo' | 'team';
+  command: string;
+  status: 'active' | 'completed' | 'failed' | 'cancelled';
+  startedAt: string;
+  completedAt: string;
+  metadata: Record<string, unknown>;
+}
+
+interface AgentSessionView {
+  id: string;
+  runId: string;
+  agentName: string;
+  capability: string;
+  taskId: string;
+  parentAgent: string;
+  state: 'queued' | 'working' | 'stalled' | 'done' | 'failed' | 'cancelled';
+  turns: number;
+  startedAt: string;
+  lastActivityAt: string;
+  completedAt: string;
+  metadata: Record<string, unknown>;
+}
+
+interface OrchestratorEventView {
+  id: number;
+  runId: string;
+  sessionId: string;
+  agentName: string;
+  eventType: string;
+  level: OrchestratorEventLevel;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+interface AgentMessageView {
+  id: string;
+  runId: string;
+  fromAgent: string;
+  toAgent: string;
+  subject: string;
+  body: string;
+  status: AgentMessageStatus;
+  createdAt: string;
+  readAt: string;
+  metadata: Record<string, unknown>;
+}
+
+interface RecoveryCheckpointView {
+  id: number;
+  runId: string;
+  feature: string;
+  command: string;
+  step: string;
+  type: 'transition' | 'resume' | 'manual';
+  payload: Record<string, unknown>;
+  createdAt: string;
 }
 
 function nowIso(): string {
@@ -122,6 +205,9 @@ export class MemoryEngine {
   private readonly blockedCacheRepo: BlockedCacheRepository;
   private readonly phaseRepo: FeaturePhaseRepository;
   private readonly sessionRepo: SessionRepository;
+  private readonly orchestratorRepo: OrchestratorRepository;
+  private readonly agentMessageRepo: AgentMessageRepository;
+  private readonly checkpointRepo: CheckpointRepository;
   private readonly stateManager = new TaskStateManager();
   private readonly dependencyEngine = new TaskDependencyEngine();
   private readonly sessionService: SessionService;
@@ -137,6 +223,9 @@ export class MemoryEngine {
     this.blockedCacheRepo = new BlockedCacheRepository(this.db.connection);
     this.phaseRepo = new FeaturePhaseRepository(this.db.connection);
     this.sessionRepo = new SessionRepository(this.db.connection);
+    this.orchestratorRepo = new OrchestratorRepository(this.db.connection);
+    this.agentMessageRepo = new AgentMessageRepository(this.db.connection);
+    this.checkpointRepo = new CheckpointRepository(this.db.connection);
     this.sessionService = new SessionService(
       workspaceRoot,
       this.sessionRepo,
@@ -274,14 +363,17 @@ export class MemoryEngine {
         throw new Error(rule.reason ?? 'claim transition not allowed');
       }
 
-      const updated = this.issuesRepo.update({
-        id,
-        state: 'in_progress',
-        status: 'in_progress',
-        assignee: actor,
-        ownerActor: actor,
-        actor,
-      });
+      const updated = this.issuesRepo.claimOpen(id, actor);
+      if (!updated) {
+        const latest = this.issuesRepo.findById(id);
+        if (!latest) {
+          throw new Error(`Issue not found: ${id}`);
+        }
+        if (latest.status === 'closed') {
+          throw new Error(`Issue ${id} is closed`);
+        }
+        throw new Error(`Issue ${id} is not claimable from state ${latest.state}`);
+      }
 
       this.eventRepo.log(id, 'claimed', actor, { from: issue.assignee, to: actor });
       return updated;
@@ -289,6 +381,16 @@ export class MemoryEngine {
 
     const updated = tx();
     this.rebuildDerivedState();
+    this.recordTransitionCheckpoint('claim', {
+      feature: updated.feature_slug,
+      command: 'claim',
+      payload: {
+        issueId: updated.id,
+        actor,
+        state: updated.state,
+        status: updated.status,
+      },
+    });
     return this.toIssueView(updated);
   }
 
@@ -316,6 +418,16 @@ export class MemoryEngine {
 
     const updated = tx();
     this.rebuildDerivedState();
+    this.recordTransitionCheckpoint('report-done', {
+      feature: updated.feature_slug,
+      command: 'report-done',
+      payload: {
+        issueId: updated.id,
+        actor,
+        state: updated.state,
+        status: updated.status,
+      },
+    });
     return this.toIssueView(updated);
   }
 
@@ -324,6 +436,9 @@ export class MemoryEngine {
       const issue = this.issuesRepo.findById(id);
       if (!issue) throw new Error(`Issue not found: ${id}`);
       if (issue.status === 'closed') return issue;
+      if (this.isWorkerActor(actor)) {
+        throw new Error('Only leader actors can close issues');
+      }
 
       if (issue.issue_type === 'plan' || issue.issue_type === 'epic') {
         if (issue.state === 'open') {
@@ -347,6 +462,11 @@ export class MemoryEngine {
             this.issuesRepo.update({ id, state: 'verified', status: 'in_progress', actor });
           }
         }
+
+        const verified = this.issuesRepo.findById(id)!;
+        if (verified.state !== 'verified') {
+          throw new Error(`Task ${id} must be verified by a leader before close (state=${verified.state})`);
+        }
       }
 
       const closed = this.issuesRepo.markClosed(id, reason);
@@ -356,6 +476,17 @@ export class MemoryEngine {
 
     const closed = tx();
     this.rebuildDerivedState();
+    this.recordTransitionCheckpoint('close', {
+      feature: closed.feature_slug,
+      command: 'close',
+      payload: {
+        issueId: closed.id,
+        actor,
+        reason,
+        state: closed.state,
+        status: closed.status,
+      },
+    });
     return this.toIssueView(closed);
   }
 
@@ -493,7 +624,7 @@ export class MemoryEngine {
       feature,
       limit: 10_000,
       includeClosed: true,
-    } as ListIssuesInput & { includeClosed: boolean });
+    });
     const issueIds = new Set(issues.map((issue) => issue.id));
 
     let open = 0;
@@ -533,7 +664,7 @@ export class MemoryEngine {
       status: 'in_progress',
       limit: input.limit ?? 100,
       includeClosed: false,
-    } as ListIssuesInput & { includeClosed: boolean });
+    });
 
     return rows
       .filter((row) => new Date(row.updated_at).getTime() <= cutoff)
@@ -553,6 +684,93 @@ export class MemoryEngine {
       inProgress,
       stalled,
     };
+  }
+
+  checkpointStore(input: CheckpointStoreInput): RecoveryCheckpointView {
+    const row = this.checkpointRepo.create({
+      runId: input.runId,
+      feature: input.feature,
+      command: input.command,
+      step: input.step,
+      type: input.type ?? 'manual',
+      payload: input.payload ?? {},
+    });
+    return this.toCheckpointView(row);
+  }
+
+  checkpointLatest(input: CheckpointQueryInput = {}): RecoveryCheckpointView | null {
+    const row = this.checkpointRepo.latest(input);
+    if (!row) return null;
+    return this.toCheckpointView(row);
+  }
+
+  resumeBootstrap(input: ResumeBootstrapInput = {}): Record<string, unknown> {
+    const requestedRunId = input.runId?.trim() ?? '';
+    let feature = input.feature?.trim() ?? '';
+    const limit = Math.max(1, Math.min(input.limit ?? 8, 50));
+
+    let activeRun: RunView | null = null;
+    if (requestedRunId) {
+      activeRun = this.runGet(requestedRunId);
+    } else {
+      activeRun = this.runActive(feature || undefined, 'team') ?? this.runActive(feature || undefined, 'solo');
+    }
+
+    const runId = requestedRunId || activeRun?.id || '';
+    if (!feature && activeRun?.feature) {
+      feature = activeRun.feature;
+    }
+
+    const reconciled = this.sessionReconcile({ runId: runId || undefined, feature: feature || undefined });
+    const checkpoint = this.checkpointLatest({ runId: runId || undefined, feature: feature || undefined });
+    if (!feature && checkpoint?.feature) {
+      feature = checkpoint.feature;
+    }
+
+    const phaseInfo = feature ? this.phaseGet({ feature }) : null;
+    const phase = phaseInfo && typeof phaseInfo.phase === 'string' ? phaseInfo.phase : '';
+    const stats = this.stats(feature || undefined);
+    const ready = this.ready({ feature: feature || undefined, limit });
+    const prime = this.prime({ feature: feature || undefined, limit });
+    const recentCheckpoints = this.checkpointRepo
+      .listRecent(5, { runId: runId || undefined, feature: feature || undefined })
+      .map((row) => this.toCheckpointView(row));
+
+    const nextCommand = this.suggestResumeCommand({
+      run: activeRun,
+      feature,
+      phase,
+    });
+
+    const bootstrap = {
+      recoveredAt: nowIso(),
+      runId,
+      feature,
+      phase,
+      activeRun,
+      checkpoint,
+      recentCheckpoints,
+      reconciled,
+      stats,
+      ready,
+      prime,
+      nextCommand,
+    };
+
+    this.recordTransitionCheckpoint('resume-bootstrap', {
+      runId,
+      feature,
+      command: 'resume-bootstrap',
+      type: 'resume',
+      payload: {
+        nextCommand,
+        ready: ready.length,
+        open: stats.open,
+        inProgress: stats.in_progress,
+      },
+    });
+
+    return bootstrap;
   }
 
   addDependency(input: AddDependencyInput): Record<string, unknown> {
@@ -593,9 +811,34 @@ export class MemoryEngine {
     };
   }
 
+  removeDependency(input: RemoveDependencyInput): Record<string, unknown> {
+    if (!this.issuesRepo.exists(input.issueId)) {
+      throw new Error(`Issue not found: ${input.issueId}`);
+    }
+    if (!this.issuesRepo.exists(input.dependsOnId)) {
+      throw new Error(`Dependency issue not found: ${input.dependsOnId}`);
+    }
+
+    const tx = this.db.connection.transaction(() => {
+      this.dependencyRepo.remove(input.issueId, input.dependsOnId);
+      this.eventRepo.log(input.issueId, 'dependency_removed', 'leader', {
+        dependsOnId: input.dependsOnId,
+      });
+    });
+
+    tx();
+    this.rebuildDerivedState();
+
+    return {
+      ok: true,
+      issueId: input.issueId,
+      dependsOnId: input.dependsOnId,
+    };
+  }
+
   graph(feature?: string): Record<string, unknown> {
     this.rebuildDerivedState();
-    const issues = this.issuesRepo.list({ feature, limit: 1000, includeClosed: true } as ListIssuesInput & { includeClosed: boolean });
+    const issues = this.issuesRepo.list({ feature, limit: 1000, includeClosed: true });
     const issueIds = new Set(issues.map((issue) => issue.id));
     const deps = this.dependencyRepo
       .list()
@@ -637,6 +880,14 @@ export class MemoryEngine {
 
   phaseSet(input: PhaseSetInput): Record<string, unknown> {
     const row = this.phaseRepo.set(input.feature, input.phase);
+    this.recordTransitionCheckpoint('phase-set', {
+      feature: row.feature_slug,
+      command: 'phase-set',
+      payload: {
+        feature: row.feature_slug,
+        phase: row.phase,
+      },
+    });
     return {
       ok: true,
       feature: row.feature_slug,
@@ -658,7 +909,28 @@ export class MemoryEngine {
   }
 
   sessionSetup(input: SessionSetupInput): SessionStatusView {
-    return this.sessionService.sessionSetup(input);
+    const view = this.sessionService.sessionSetup(input);
+    this.recordTransitionCheckpoint('session-setup', {
+      runId: input.runId,
+      feature: input.feature,
+      command: 'session-setup',
+      payload: {
+        runId: input.runId,
+        feature: input.feature,
+        status: view.session.status,
+        baseBranch: view.session.baseBranch,
+        baseCommit: view.session.baseCommit,
+        targetBranch: view.session.targetBranch,
+        items: view.items.length,
+        tasks: view.items.map((item) => ({
+          issueId: item.issueId,
+          branch: item.branch,
+          mergeOrder: item.mergeOrder,
+          status: item.status,
+        })),
+      },
+    });
+    return view;
   }
 
   sessionStatus(input: SessionStatusInput): SessionStatusView {
@@ -666,15 +938,205 @@ export class MemoryEngine {
   }
 
   sessionMerge(input: SessionMergeInput): Record<string, unknown> {
-    return this.sessionService.sessionMerge(input);
+    const result = this.sessionService.sessionMerge(input);
+    const session = this.sessionRepo.getByRunId(input.runId);
+    const tasks = session ? this.sessionRepo.getItems(session.id) : [];
+    this.recordTransitionCheckpoint('session-merge', {
+      runId: input.runId,
+      feature: session?.feature_slug,
+      command: 'session-merge',
+      payload: {
+        runId: input.runId,
+        ok: (result as { ok?: unknown }).ok !== false,
+        status: session?.status ?? '',
+        targetBranch: session?.target_branch ?? '',
+        mergedIndex: session?.merged_index ?? -1,
+        conflictIndex: session?.conflict_index ?? -1,
+        tasks: tasks.map((item) => ({
+          issueId: item.issue_id,
+          branch: item.branch,
+          mergeOrder: item.merge_order,
+          status: item.status,
+          resolvedTier: item.resolved_tier,
+        })),
+      },
+    });
+    return result;
   }
 
   sessionCleanup(input: SessionCleanupInput): Record<string, unknown> {
-    return this.sessionService.sessionCleanup(input);
+    const result = this.sessionService.sessionCleanup(input);
+    const session = this.sessionRepo.getByRunId(input.runId);
+    const tasks = session ? this.sessionRepo.getItems(session.id) : [];
+    this.recordTransitionCheckpoint('session-cleanup', {
+      runId: input.runId,
+      feature: session?.feature_slug,
+      command: 'session-cleanup',
+      payload: {
+        runId: input.runId,
+        status: session?.status ?? 'cleaned',
+        deleteBranches: input.deleteBranches ?? false,
+        targetBranch: session?.target_branch ?? '',
+        tasks: tasks.map((item) => ({
+          issueId: item.issue_id,
+          branch: item.branch,
+          mergeOrder: item.merge_order,
+          status: item.status,
+          resolvedTier: item.resolved_tier,
+        })),
+      },
+    });
+    return result;
   }
 
-  sessionReconcile(): Record<string, unknown> {
-    return this.sessionService.sessionReconcile();
+  sessionReconcile(input: SessionReconcileInput = {}): Record<string, unknown> {
+    const result = this.sessionService.sessionReconcile(input);
+    const missingRuns = Array.isArray((result as { missingRuns?: unknown }).missingRuns)
+      ? ((result as { missingRuns?: unknown[] }).missingRuns ?? []).filter(
+        (runId): runId is string => typeof runId === 'string' && runId.trim().length > 0,
+      )
+      : [];
+    if (missingRuns.length === 0 && !input.runId?.trim()) {
+      const checkpointCandidates = this.checkpointRepo.listRecent(25, {
+        feature: input.feature?.trim() || undefined,
+      });
+      for (const row of checkpointCandidates) {
+        const runId = row.run_id.trim();
+        if (!runId) continue;
+        if (this.sessionRepo.getByRunId(runId)) continue;
+        if (!missingRuns.includes(runId)) {
+          missingRuns.push(runId);
+        }
+      }
+    }
+    const checkpointFallback = this.reconcileMissingRunsFromCheckpoints(missingRuns);
+    this.recordTransitionCheckpoint('session-reconcile', {
+      command: 'session-reconcile',
+      payload: {
+        ...(result as Record<string, unknown>),
+        checkpointFallback,
+      },
+    });
+    return {
+      ...result,
+      checkpointFallback,
+    };
+  }
+
+  runStart(input: RunStartInput): RunView {
+    const run = this.orchestratorRepo.startRun({
+      runId: input.runId,
+      feature: input.feature?.trim() ?? '',
+      mode: input.mode ?? 'team',
+      command: input.command ?? '',
+      metadata: input.metadata ?? {},
+    });
+    this.recordTransitionCheckpoint('run-start', {
+      runId: run.id,
+      feature: run.feature_slug,
+      command: 'run-start',
+      payload: {
+        runId: run.id,
+        feature: run.feature_slug,
+        mode: run.mode,
+        status: run.status,
+        command: run.command,
+      },
+    });
+    return this.toRunView(run);
+  }
+
+  runActive(feature?: string, mode?: 'solo' | 'team'): RunView | null {
+    const row = this.orchestratorRepo.getActiveRun(feature, mode);
+    return row ? this.toRunView(row) : null;
+  }
+
+  runList(input: {
+    feature?: string;
+    mode?: 'solo' | 'team';
+    status?: 'active' | 'completed' | 'failed' | 'cancelled';
+    limit?: number;
+  } = {}): RunView[] {
+    return this.orchestratorRepo.listRuns(input).map((row) => this.toRunView(row));
+  }
+
+  runGet(runId: string): RunView {
+    const row = this.orchestratorRepo.getRun(runId);
+    if (!row) {
+      throw new Error(`Run not found: ${runId}`);
+    }
+    return this.toRunView(row);
+  }
+
+  runComplete(input: RunCompleteInput): RunView {
+    const row = this.orchestratorRepo.completeRun({
+      runId: input.runId,
+      status: input.status ?? 'completed',
+      metadata: input.metadata,
+    });
+    this.recordTransitionCheckpoint('run-complete', {
+      runId: row.id,
+      feature: row.feature_slug,
+      command: 'run-complete',
+      payload: {
+        runId: row.id,
+        status: row.status,
+      },
+    });
+    return this.toRunView(row);
+  }
+
+  agentSessionStart(input: AgentSessionStartInput): AgentSessionView {
+    const row = this.orchestratorRepo.startAgentSession(input);
+    return this.toAgentSessionView(row);
+  }
+
+  agentSessionUpdate(input: AgentSessionUpdateInput): AgentSessionView {
+    const row = this.orchestratorRepo.updateAgentSession(input);
+    return this.toAgentSessionView(row);
+  }
+
+  agentSessionComplete(input: AgentSessionCompleteInput): AgentSessionView {
+    const row = this.orchestratorRepo.completeAgentSession(input);
+    return this.toAgentSessionView(row);
+  }
+
+  agentMessageSend(input: AgentMessageSendInput): AgentMessageView {
+    if (!this.orchestratorRepo.getRun(input.runId)) {
+      throw new Error(`Run not found: ${input.runId}`);
+    }
+    const row = this.agentMessageRepo.send(input);
+    return this.toAgentMessageView(row);
+  }
+
+  agentMessageList(input: AgentMessageListInput): AgentMessageView[] {
+    return this.agentMessageRepo.list(input).map((row) => this.toAgentMessageView(row));
+  }
+
+  agentMessageRead(input: AgentMessageReadInput): AgentMessageView {
+    const row = this.agentMessageRepo.markRead(input);
+    return this.toAgentMessageView(row);
+  }
+
+  orchestratorEvent(input: OrchestratorEventInput): OrchestratorEventView {
+    const row = this.orchestratorRepo.logEvent(input);
+    this.recordTransitionCheckpoint('orchestrator-event', {
+      runId: input.runId,
+      command: 'orchestrator-event',
+      payload: {
+        eventType: input.eventType,
+        level: input.level ?? 'info',
+        agentName: input.agentName ?? '',
+      },
+    });
+    return this.toOrchestratorEventView(row);
+  }
+
+  runSnapshot(runId: string): { run: RunView; sessions: AgentSessionView[]; events: OrchestratorEventView[] } {
+    const run = this.runGet(runId);
+    const sessions = this.orchestratorRepo.listAgentSessions(runId).map((row) => this.toAgentSessionView(row));
+    const events = this.orchestratorRepo.listEvents(runId).map((row) => this.toOrchestratorEventView(row));
+    return { run, sessions, events };
   }
 
   private toIssueView(issue: MemoryIssueRow): IssueView {
@@ -713,6 +1175,287 @@ export class MemoryEngine {
     };
   }
 
+  private toRunView(row: {
+    id: string;
+    feature_slug: string;
+    mode: 'solo' | 'team';
+    command: string;
+    status: 'active' | 'completed' | 'failed' | 'cancelled';
+    started_at: string;
+    completed_at: string;
+    metadata: string;
+  }): RunView {
+    return {
+      id: row.id,
+      feature: row.feature_slug,
+      mode: row.mode,
+      command: row.command,
+      status: row.status,
+      startedAt: row.started_at,
+      completedAt: row.completed_at,
+      metadata: parseJson<Record<string, unknown>>(row.metadata, {}),
+    };
+  }
+
+  private toAgentSessionView(row: {
+    id: string;
+    run_id: string;
+    agent_name: string;
+    capability: string;
+    task_id: string;
+    parent_agent: string;
+    state: 'queued' | 'working' | 'stalled' | 'done' | 'failed' | 'cancelled';
+    turns: number;
+    started_at: string;
+    last_activity_at: string;
+    completed_at: string;
+    metadata: string;
+  }): AgentSessionView {
+    return {
+      id: row.id,
+      runId: row.run_id,
+      agentName: row.agent_name,
+      capability: row.capability,
+      taskId: row.task_id,
+      parentAgent: row.parent_agent,
+      state: row.state,
+      turns: row.turns,
+      startedAt: row.started_at,
+      lastActivityAt: row.last_activity_at,
+      completedAt: row.completed_at,
+      metadata: parseJson<Record<string, unknown>>(row.metadata, {}),
+    };
+  }
+
+  private toOrchestratorEventView(row: {
+    id: number;
+    run_id: string;
+    session_id: string;
+    agent_name: string;
+    event_type: string;
+    level: OrchestratorEventLevel;
+    data: string;
+    created_at: string;
+  }): OrchestratorEventView {
+    return {
+      id: row.id,
+      runId: row.run_id,
+      sessionId: row.session_id,
+      agentName: row.agent_name,
+      eventType: row.event_type,
+      level: row.level,
+      data: parseJson<Record<string, unknown>>(row.data, {}),
+      createdAt: row.created_at,
+    };
+  }
+
+  private toAgentMessageView(row: AgentMessageRow): AgentMessageView {
+    return {
+      id: row.id,
+      runId: row.run_id,
+      fromAgent: row.from_agent,
+      toAgent: row.to_agent,
+      subject: row.subject,
+      body: row.body,
+      status: row.status,
+      createdAt: row.created_at,
+      readAt: row.read_at,
+      metadata: parseJson<Record<string, unknown>>(row.metadata, {}),
+    };
+  }
+
+  private toCheckpointView(row: RecoveryCheckpointRow): RecoveryCheckpointView {
+    return {
+      id: row.id,
+      runId: row.run_id,
+      feature: row.feature_slug,
+      command: row.command,
+      step: row.step,
+      type: row.checkpoint_type,
+      payload: parseJson<Record<string, unknown>>(row.payload, {}),
+      createdAt: row.created_at,
+    };
+  }
+
+  private reconcileMissingRunsFromCheckpoints(runIds: string[]): {
+    recoveredRuns: number;
+    closedIssues: number;
+    recovered: Array<{
+      runId: string;
+      checkpointId: number;
+      step: string;
+      tasks: number;
+      closedIssues: number;
+      mergedByCheckpoint: boolean;
+    }>;
+  } {
+    const recovered: Array<{
+      runId: string;
+      checkpointId: number;
+      step: string;
+      tasks: number;
+      closedIssues: number;
+      mergedByCheckpoint: boolean;
+    }> = [];
+    let closedIssues = 0;
+    const uniqueRunIds = [...new Set(runIds.filter((runId) => runId.trim().length > 0))];
+
+    for (const runId of uniqueRunIds) {
+      const checkpoints = this.checkpointRepo.listRecent(25, { runId });
+      if (checkpoints.length === 0) {
+        continue;
+      }
+
+      const latest = checkpoints[0];
+      const mergedByCheckpoint = checkpoints.some((row) => this.checkpointIndicatesMerged(row));
+      const taskHints = this.extractCheckpointTaskHints(checkpoints);
+      let closedForRun = 0;
+
+      for (const task of taskHints) {
+        const mergedByTaskStatus = task.status === 'merged';
+        const mergedByAncestry = !!task.branch
+          && this.sessionService.isBranchMergedIntoTarget(task.branch, task.targetBranch || 'HEAD').merged;
+        if (!(mergedByCheckpoint || mergedByTaskStatus || mergedByAncestry)) {
+          continue;
+        }
+
+        const reason = mergedByCheckpoint
+          ? `reconciled:checkpoint:${latest.step}`
+          : mergedByTaskStatus
+            ? 'reconciled:checkpoint-task-status'
+            : 'reconciled:checkpoint-git-ancestry';
+        if (this.sessionService.closeIssueFromReconcile(task.issueId, reason)) {
+          closedForRun += 1;
+        }
+      }
+
+      closedIssues += closedForRun;
+      recovered.push({
+        runId,
+        checkpointId: latest.id,
+        step: latest.step,
+        tasks: taskHints.length,
+        closedIssues: closedForRun,
+        mergedByCheckpoint,
+      });
+    }
+
+    return {
+      recoveredRuns: recovered.length,
+      closedIssues,
+      recovered,
+    };
+  }
+
+  private extractCheckpointTaskHints(rows: RecoveryCheckpointRow[]): Array<{
+    issueId: string;
+    branch: string;
+    targetBranch: string;
+    status: string;
+  }> {
+    const byIssueId = new Map<string, {
+      issueId: string;
+      branch: string;
+      targetBranch: string;
+      status: string;
+    }>();
+
+    for (const row of rows.slice().reverse()) {
+      const payload = parseJson<Record<string, unknown>>(row.payload, {});
+      const defaultTargetBranch = typeof payload.targetBranch === 'string' ? payload.targetBranch : '';
+      const tasksRaw = Array.isArray(payload.tasks) ? payload.tasks : [];
+      for (const task of tasksRaw) {
+        if (!task || typeof task !== 'object') continue;
+        const typed = task as Record<string, unknown>;
+        const issueId = typeof typed.issueId === 'string'
+          ? typed.issueId.trim()
+          : (typeof typed.id === 'string' ? typed.id.trim() : '');
+        if (!issueId) continue;
+        byIssueId.set(issueId, {
+          issueId,
+          branch: typeof typed.branch === 'string' ? typed.branch.trim() : '',
+          targetBranch: typeof typed.targetBranch === 'string'
+            ? typed.targetBranch.trim()
+            : defaultTargetBranch,
+          status: typeof typed.status === 'string' ? typed.status.trim() : '',
+        });
+      }
+    }
+
+    return [...byIssueId.values()];
+  }
+
+  private checkpointIndicatesMerged(row: RecoveryCheckpointRow): boolean {
+    if (row.step === 'session-cleanup') {
+      return true;
+    }
+
+    if (row.step !== 'session-merge') {
+      return false;
+    }
+
+    const payload = parseJson<Record<string, unknown>>(row.payload, {});
+    if (payload.ok === false) {
+      return false;
+    }
+
+    const status = typeof payload.status === 'string' ? payload.status : '';
+    return status === 'merged';
+  }
+
+  private suggestResumeCommand(input: { run: RunView | null; feature: string; phase: string }): string {
+    const featurePart = input.feature ? ` ${input.feature}` : '';
+    if (input.run?.status === 'active') {
+      if (input.run.mode === 'team') {
+        return `/team status${featurePart}`;
+      }
+      return `/status`;
+    }
+
+    const phaseMap: Record<string, string> = {
+      discuss: '/plan',
+      plan: '/implement',
+      implement: '/verify',
+      verify: '/review',
+      review: '/ship',
+    };
+    const base = phaseMap[input.phase] ?? '/status';
+    if (base === '/status' || !input.feature) {
+      return base;
+    }
+    return `${base}${featurePart}`;
+  }
+
+  private isWorkerActor(actor: string): boolean {
+    const normalized = actor.trim().toLowerCase();
+    if (!normalized) return false;
+    return normalized === 'worker'
+      || normalized.startsWith('worker-')
+      || normalized.startsWith('impl-')
+      || normalized.includes('implementer');
+  }
+
+  private recordTransitionCheckpoint(inputStep: string, input: {
+    runId?: string;
+    feature?: string;
+    command?: string;
+    type?: 'transition' | 'resume' | 'manual';
+    payload?: Record<string, unknown>;
+  }): void {
+    try {
+      this.checkpointRepo.create({
+        runId: input.runId,
+        feature: input.feature,
+        command: input.command,
+        step: inputStep,
+        type: input.type ?? 'transition',
+        payload: input.payload ?? {},
+      });
+    } catch {
+      // Checkpoint persistence should not fail the primary command path.
+    }
+  }
+
   private rebuildDerivedState(): void {
     this.rebuildDependencyEngine();
     const blocked: string[] = [];
@@ -730,7 +1473,7 @@ export class MemoryEngine {
     edges: Array<{ from: string; to: string; type: 'blocks' | 'parent-child' | 'related' | 'discovered-from' }>;
   } {
     const nodes = new Map<string, { id: string; status: 'open' | 'in_progress' | 'closed' }>();
-    const allIssues = this.issuesRepo.list({ includeClosed: true, limit: 10_000 } as ListIssuesInput & { includeClosed: boolean });
+    const allIssues = this.issuesRepo.list({ includeClosed: true, limit: 10_000 });
     for (const issue of allIssues) {
       nodes.set(issue.id, {
         id: issue.id,

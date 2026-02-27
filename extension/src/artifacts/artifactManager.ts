@@ -51,6 +51,7 @@ export class ArtifactManager {
       const parsed: unknown = JSON.parse(Buffer.from(data).toString('utf-8'));
       const validation = this.validator.validate(type, parsed);
       if (!validation.valid) {
+        console.warn(`Artifact validation failed for ${type} (${feature})`, validation.errors);
         return null;
       }
       return parsed as T;

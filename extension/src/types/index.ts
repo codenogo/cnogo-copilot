@@ -61,6 +61,8 @@ export interface IssueEvent {
 // === Artifact Types ===
 export type ArtifactType = 'CONTEXT' | 'PLAN' | 'SUMMARY' | 'REVIEW' | 'VERIFY';
 
+export type ArtifactData = ContextArtifact | PlanArtifact | SummaryArtifact | ReviewArtifact | VerifyArtifact;
+
 export interface ContextArtifact {
   schemaVersion: number;
   feature: string;
@@ -86,6 +88,7 @@ export interface PlanArtifact {
   planNumber: number;
   generatedAt: string;
   memoryEpicId: string;
+  memoryPlanId: string;
   tasks: PlanTask[];
 }
 
@@ -444,6 +447,20 @@ export interface MemoryToolResult {
   ok: boolean;
   data?: unknown;
   error?: string;
+}
+
+export interface MemoryIssueView {
+  id?: string;
+  title?: string;
+  status?: string;
+  type?: string;
+  feature?: string;
+  assignee?: string;
+  state?: string;
+  deps?: Array<{
+    depType?: string;
+    dependsOnId?: string;
+  }>;
 }
 
 export interface WorkflowResource {
