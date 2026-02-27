@@ -1,6 +1,9 @@
 import * as vscode from 'vscode';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ArtifactValidator } from '../../artifacts/artifactValidator.js';
+
+const execFileAsync = promisify(execFile);
 import type { ResponseStreamer } from '../responseStreamer.js';
 import type { CommandHandlerDeps } from '../commandRouter.js';
 import { getWorkspaceRoot } from '../utils/phase.js';
@@ -25,6 +28,48 @@ export async function handleDoctor(
       : String(memoryHealth.error ?? 'unhealthy'),
   });
 
+  const checkpointLatest = await deps.memoryService.execute({
+    command: 'checkpoint-latest',
+    args: {},
+    json: true,
+  });
+  if (!checkpointLatest.ok) {
+    checks.push({
+      name: 'Recovery checkpoint',
+      ok: false,
+      detail: (checkpointLatest.error ?? checkpointLatest.stderr) || 'unavailable',
+    });
+  } else {
+    const checkpoint = (checkpointLatest.data ?? null) as {
+      id?: number;
+      createdAt?: string;
+      step?: string;
+      feature?: string;
+    } | null;
+    if (!checkpoint) {
+      checks.push({
+        name: 'Recovery checkpoint',
+        ok: true,
+        detail: 'no checkpoints recorded yet',
+      });
+    } else {
+      const createdAt = checkpoint.createdAt ? new Date(checkpoint.createdAt).getTime() : NaN;
+      const ageMinutes = Number.isFinite(createdAt)
+        ? Math.max(0, Math.floor((Date.now() - createdAt) / 60_000))
+        : null;
+      checks.push({
+        name: 'Recovery checkpoint',
+        ok: true,
+        detail: [
+          `id=${String(checkpoint.id ?? '')}`,
+          `step=${String(checkpoint.step ?? '')}`,
+          `feature=${String(checkpoint.feature ?? '')}`,
+          ageMinutes === null ? 'age=unknown' : `age=${ageMinutes}m`,
+        ].join(' '),
+      });
+    }
+  }
+
   const workflowPath = vscode.Uri.file(`${workspaceRoot}/docs/planning/WORKFLOW.json`);
   let workflowOk = false;
   try {
@@ -39,14 +84,20 @@ export async function handleDoctor(
     detail: workflowOk ? 'present' : 'missing',
   });
 
-  const gitStatus = spawnSync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf-8' });
-  checks.push({
-    name: 'Git status',
-    ok: (gitStatus.status ?? 1) === 0,
-    detail: (gitStatus.status ?? 1) === 0
-      ? (gitStatus.stdout.trim() ? 'dirty working tree' : 'clean working tree')
-      : (gitStatus.stderr.trim() || 'git unavailable'),
-  });
+  try {
+    const { stdout: gitStdout } = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot });
+    checks.push({
+      name: 'Git status',
+      ok: true,
+      detail: gitStdout.trim() ? 'dirty working tree' : 'clean working tree',
+    });
+  } catch (gitErr) {
+    checks.push({
+      name: 'Git status',
+      ok: false,
+      detail: gitErr instanceof Error ? gitErr.message : 'git unavailable',
+    });
+  }
 
   const schemaChecks = validateArtifactSchemas();
   checks.push({

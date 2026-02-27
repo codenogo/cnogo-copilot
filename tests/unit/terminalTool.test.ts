@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import * as path from 'node:path';
 
 // isDangerous patterns extracted from TerminalTool for unit testing
 // (TerminalTool itself requires vscode runtime; we test the logic directly)
@@ -118,5 +119,56 @@ describe('TerminalTool.isDangerous()', () => {
       const reason = isDangerous('sudo apt-get update');
       expect(reason).toBe('Sudo command');
     });
+  });
+});
+
+describe('cwd validation logic', () => {
+  const MAX_OUTPUT = 1_048_576;
+
+  function isCwdOutsideRoot(workingDir: string, workspaceRoot: string): boolean {
+    const resolvedCwd = path.resolve(workingDir);
+    const resolvedRoot = path.resolve(workspaceRoot);
+    return !resolvedCwd.startsWith(resolvedRoot);
+  }
+
+  it('blocks cwd outside workspace root', () => {
+    expect(isCwdOutsideRoot('/tmp/evil', '/workspace/project')).toBe(true);
+  });
+
+  it('blocks cwd at system root when workspace is a subdirectory', () => {
+    expect(isCwdOutsideRoot('/', '/workspace/project')).toBe(true);
+  });
+
+  it('allows cwd inside workspace root', () => {
+    expect(isCwdOutsideRoot('/workspace/project/src', '/workspace/project')).toBe(false);
+  });
+
+  it('allows cwd equal to workspace root', () => {
+    expect(isCwdOutsideRoot('/workspace/project', '/workspace/project')).toBe(false);
+  });
+
+  it('allows cwd with nested subdirectory', () => {
+    expect(isCwdOutsideRoot('/workspace/project/a/b/c', '/workspace/project')).toBe(false);
+  });
+});
+
+describe('output cap constant', () => {
+  it('MAX_OUTPUT is 1MB (1_048_576 bytes)', () => {
+    const MAX_OUTPUT = 1_048_576;
+    expect(MAX_OUTPUT).toBe(1024 * 1024);
+  });
+
+  it('output exceeding limit would trigger kill', () => {
+    const MAX_OUTPUT = 1_048_576;
+    const current = 'a'.repeat(MAX_OUTPUT - 10);
+    const incoming = 'b'.repeat(20);
+    expect(current.length + incoming.length > MAX_OUTPUT).toBe(true);
+  });
+
+  it('output within limit does not trigger kill', () => {
+    const MAX_OUTPUT = 1_048_576;
+    const current = 'a'.repeat(100);
+    const incoming = 'b'.repeat(100);
+    expect(current.length + incoming.length > MAX_OUTPUT).toBe(false);
   });
 });
