@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 // WorkflowConfigLoader uses vscode runtime.
 // We test the core merge logic and defaults inline, following hookManager.test.ts pattern.
 
-function getDefaults(): Record<string, any> {
+function getDefaults(): Record<string, unknown> {
   return {
     version: 1,
     repoShape: 'auto',
@@ -66,8 +66,8 @@ function getDefaults(): Record<string, any> {
   };
 }
 
-function merge(...sources: Record<string, any>[]): Record<string, any> {
-  const result: Record<string, any> = {};
+function merge(...sources: Record<string, unknown>[]): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
   for (const source of sources) {
     for (const [key, value] of Object.entries(source)) {
       if (value === undefined || value === null) continue;
@@ -77,7 +77,7 @@ function merge(...sources: Record<string, any>[]): Record<string, any> {
         typeof result[key] === 'object' &&
         !Array.isArray(result[key])
       ) {
-        result[key] = merge(result[key], value);
+        result[key] = merge(result[key] as Record<string, unknown>, value as Record<string, unknown>);
       } else {
         result[key] = value;
       }
