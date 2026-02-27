@@ -18,7 +18,7 @@ Prefer contracts over full markdown to keep context small:
 ```bash
 cat docs/planning/work/features/$ARGUMENTS/CONTEXT.json
 ls docs/planning/work/features/$ARGUMENTS/*-SUMMARY.json
-python3 scripts/workflow_memory.py checkpoint --feature $ARGUMENTS
+cnogo-memory checkpoint --feature $ARGUMENTS
 ```
 
 Only open full `CONTEXT.md`/`*-SUMMARY.md` if contract data is insufficient.

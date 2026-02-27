@@ -9,9 +9,9 @@ Restore context from the latest handoff and current memory/git state.
 
 ```bash
 cat docs/planning/work/HANDOFF.md 2>/dev/null || echo "No handoff file"
-python3 scripts/workflow_memory.py prime --limit 8
-python3 scripts/workflow_memory.py checkpoint
-python3 scripts/workflow_memory.py ready --limit 10
+cnogo-memory prime --limit 8
+cnogo-memory checkpoint
+cnogo-memory ready --limit 10
 ```
 
 ### Step 2: Verify Git State
@@ -37,14 +37,14 @@ Open only files mentioned in handoff or active task metadata. Avoid broad file l
 If resuming team execution:
 
 ```bash
-python3 scripts/workflow_memory.py list --type epic --status in_progress --limit 5
-python3 scripts/workflow_memory.py session-status
-python3 scripts/workflow_memory.py session-reconcile
+cnogo-memory list --type epic --status in_progress --limit 5
+cnogo-memory session-status
+cnogo-memory session-reconcile
 ```
 
 This auto-closes any memory issues whose worktrees were already merged/cleaned, fixing orphaned state from context compaction.
 
-If reconcile found orphaned issues, they are now closed. Check memory status with `python3 scripts/workflow_memory.py prime`.
+If reconcile found orphaned issues, they are now closed. Check memory status with `cnogo-memory prime`.
 
 If an active worktree session exists, continue with `/team implement <feature> <plan>`; otherwise continue with normal `/implement`.
 

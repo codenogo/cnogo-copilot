@@ -131,6 +131,26 @@ class IssuesRepository {
             .run(reason, ts, ts, id);
         return this.findById(id);
     }
+    claimOpen(id, actor) {
+        const ts = (0, shared_js_1.nowIso)();
+        const result = this.db
+            .prepare(`
+        UPDATE issues
+           SET state = 'in_progress',
+               status = 'in_progress',
+               assignee = ?,
+               owner_actor = ?,
+               updated_at = ?
+         WHERE id = ?
+           AND status != 'closed'
+           AND state = 'open'
+      `)
+            .run(actor, actor, ts, id);
+        if (result.changes < 1) {
+            return null;
+        }
+        return this.findById(id);
+    }
     incrementChildCounter(parentId) {
         const existing = this.db
             .prepare('SELECT next_child FROM child_counters WHERE parent_id = ?')

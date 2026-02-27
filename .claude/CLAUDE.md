@@ -19,27 +19,27 @@ Apply these on every non-trivial task.
 
 ## Memory Engine
 
-Structured task tracking (initialized at install via `install.sh`, or manually via `python3 scripts/workflow_memory.py init`):
+Structured task tracking (TypeScript + SQLite), initialized via `cnogo-memory init`:
 
 ```bash
 # CLI access
-python3 scripts/workflow_memory.py ready          # Show unblocked tasks
-python3 scripts/workflow_memory.py prime           # Token-efficient context summary
-python3 scripts/workflow_memory.py stats           # Aggregate statistics
-python3 scripts/workflow_memory.py create "title"  # Create an issue
-python3 scripts/workflow_memory.py show <id>       # Show issue details
-python3 scripts/workflow_memory.py session-reconcile  # Fix orphaned issues after compaction
+cnogo-memory ready           # Show unblocked tasks
+cnogo-memory prime           # Token-efficient context summary
+cnogo-memory stats           # Aggregate statistics
+cnogo-memory create "title"  # Create an issue
+cnogo-memory show <id>       # Show issue details
+cnogo-memory session-reconcile  # Fix orphaned issues after compaction
 python3 scripts/workflow_checks.py discover --since-days 30  # Missed token-savings report
 ```
 
-```python
-# Python API access (from commands/scripts)
-import sys; sys.path.insert(0, '.')
-from scripts.memory import is_initialized, create, ready, claim, close, prime
-```
+Persistence and recovery contract:
+1. `sync` is the collaboration path and should remain issue-centric (stable, reviewable diffs).
+2. `export/import` are the recovery path and should support full-state roundtrip (issues + orchestration/session/checkpoint/message ledger).
+3. During reconcile fallback, closing issues must require per-task evidence (`status=merged`, persisted merged session item, or git ancestry), not run-level merge hints alone.
 
 Key files:
-- `scripts/memory/` — Python package (stdlib only)
+- `extension/src/memory/core/` — TypeScript memory engine and repositories
+- `extension/src/memory/cli.ts` — `cnogo-memory` CLI entrypoint
 - `.cnogo/memory.db` — SQLite runtime (gitignored)
 - `.cnogo/issues.jsonl` — Git-tracked sync format
 

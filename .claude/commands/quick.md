@@ -90,13 +90,13 @@ python3 scripts/workflow_render.py docs/planning/work/quick/NNN-<slug>/SUMMARY.j
 If memory is initialized:
 
 ```bash
-python3 scripts/workflow_memory.py create "$ARGUMENTS" --type quick --feature <feature-slug-if-known>
+cnogo-memory create "$ARGUMENTS" --type quick --feature <feature-slug-if-known>
 ```
 
 Then close when done:
 
 ```bash
-python3 scripts/workflow_memory.py close <issue-id> --reason completed
+cnogo-memory close <issue-id> --reason completed
 ```
 
 ### Step 6: Commit

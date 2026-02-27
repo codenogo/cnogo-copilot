@@ -4,7 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ArtifactValidator = void 0;
-const ajv_1 = __importDefault(require("ajv"));
+const _2020_js_1 = __importDefault(require("ajv/dist/2020.js"));
 const CONTEXT_schema_json_1 = __importDefault(require("./schemas/CONTEXT.schema.json"));
 const PLAN_schema_json_1 = __importDefault(require("./schemas/PLAN.schema.json"));
 const SUMMARY_schema_json_1 = __importDefault(require("./schemas/SUMMARY.schema.json"));
@@ -15,7 +15,7 @@ class ArtifactValidator {
     ajv;
     validators;
     constructor() {
-        this.ajv = new ajv_1.default({ allErrors: true, strict: false });
+        this.ajv = new _2020_js_1.default({ allErrors: true, strict: false });
         this.validators = new Map();
         // Register all schemas
         const schemas = {

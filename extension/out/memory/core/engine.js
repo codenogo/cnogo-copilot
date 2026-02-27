@@ -1,14 +1,8 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MemoryEngine = void 0;
 exports.formatMemoryOutput = formatMemoryOutput;
 exports.safeStringifyData = safeStringifyData;
-const node_fs_1 = __importDefault(require("node:fs"));
-const node_path_1 = __importDefault(require("node:path"));
-const node_child_process_1 = require("node:child_process");
 const db_js_1 = require("./db.js");
 const issuesRepository_js_1 = require("./repositories/issuesRepository.js");
 const dependencyRepository_js_1 = require("./repositories/dependencyRepository.js");
@@ -17,10 +11,14 @@ const labelRepository_js_1 = require("./repositories/labelRepository.js");
 const blockedCacheRepository_js_1 = require("./repositories/blockedCacheRepository.js");
 const featurePhaseRepository_js_1 = require("./repositories/featurePhaseRepository.js");
 const sessionRepository_js_1 = require("./repositories/sessionRepository.js");
+const orchestratorRepository_js_1 = require("./repositories/orchestratorRepository.js");
+const checkpointRepository_js_1 = require("./repositories/checkpointRepository.js");
+const agentMessageRepository_js_1 = require("./repositories/agentMessageRepository.js");
 const shared_js_1 = require("./repositories/shared.js");
 const taskStateManager_js_1 = require("../../tasks/taskStateManager.js");
 const taskDependencyEngine_js_1 = require("../../tasks/taskDependencyEngine.js");
-const DEFAULT_EXPORT_PATH = '.cnogo/issues.jsonl';
+const sessionService_js_1 = require("./sessionService.js");
+const syncService_js_1 = require("./syncService.js");
 function nowIso() {
     return new Date().toISOString();
 }
@@ -52,8 +50,13 @@ class MemoryEngine {
     blockedCacheRepo;
     phaseRepo;
     sessionRepo;
+    orchestratorRepo;
+    agentMessageRepo;
+    checkpointRepo;
     stateManager = new taskStateManager_js_1.TaskStateManager();
     dependencyEngine = new taskDependencyEngine_js_1.TaskDependencyEngine();
+    sessionService;
+    syncService;
     constructor(workspaceRoot) {
         this.workspaceRoot = workspaceRoot;
         this.db = new db_js_1.MemoryDb({ workspaceRoot });
@@ -64,6 +67,11 @@ class MemoryEngine {
         this.blockedCacheRepo = new blockedCacheRepository_js_1.BlockedCacheRepository(this.db.connection);
         this.phaseRepo = new featurePhaseRepository_js_1.FeaturePhaseRepository(this.db.connection);
         this.sessionRepo = new sessionRepository_js_1.SessionRepository(this.db.connection);
+        this.orchestratorRepo = new orchestratorRepository_js_1.OrchestratorRepository(this.db.connection);
+        this.agentMessageRepo = new agentMessageRepository_js_1.AgentMessageRepository(this.db.connection);
+        this.checkpointRepo = new checkpointRepository_js_1.CheckpointRepository(this.db.connection);
+        this.sessionService = new sessionService_js_1.SessionService(workspaceRoot, this.sessionRepo, this.issuesRepo, this.eventRepo, (input) => this.ready(input));
+        this.syncService = new syncService_js_1.SyncService(workspaceRoot, this.db.connection, this.issuesRepo, this.dependencyRepo, this.eventRepo, this.labelRepo, () => this.rebuildDerivedState());
         this.rebuildDerivedState();
     }
     health() {
@@ -168,19 +176,32 @@ class MemoryEngine {
             if (!rule.allowed) {
                 throw new Error(rule.reason ?? 'claim transition not allowed');
             }
-            const updated = this.issuesRepo.update({
-                id,
-                state: 'in_progress',
-                status: 'in_progress',
-                assignee: actor,
-                ownerActor: actor,
-                actor,
-            });
+            const updated = this.issuesRepo.claimOpen(id, actor);
+            if (!updated) {
+                const latest = this.issuesRepo.findById(id);
+                if (!latest) {
+                    throw new Error(`Issue not found: ${id}`);
+                }
+                if (latest.status === 'closed') {
+                    throw new Error(`Issue ${id} is closed`);
+                }
+                throw new Error(`Issue ${id} is not claimable from state ${latest.state}`);
+            }
             this.eventRepo.log(id, 'claimed', actor, { from: issue.assignee, to: actor });
             return updated;
         });
         const updated = tx();
         this.rebuildDerivedState();
+        this.recordTransitionCheckpoint('claim', {
+            feature: updated.feature_slug,
+            command: 'claim',
+            payload: {
+                issueId: updated.id,
+                actor,
+                state: updated.state,
+                status: updated.status,
+            },
+        });
         return this.toIssueView(updated);
     }
     reportDone(id, actor) {
@@ -204,6 +225,16 @@ class MemoryEngine {
         });
         const updated = tx();
         this.rebuildDerivedState();
+        this.recordTransitionCheckpoint('report-done', {
+            feature: updated.feature_slug,
+            command: 'report-done',
+            payload: {
+                issueId: updated.id,
+                actor,
+                state: updated.state,
+                status: updated.status,
+            },
+        });
         return this.toIssueView(updated);
     }
     close(id, reason, actor) {
@@ -213,6 +244,9 @@ class MemoryEngine {
                 throw new Error(`Issue not found: ${id}`);
             if (issue.status === 'closed')
                 return issue;
+            if (this.isWorkerActor(actor)) {
+                throw new Error('Only leader actors can close issues');
+            }
             if (issue.issue_type === 'plan' || issue.issue_type === 'epic') {
                 if (issue.state === 'open') {
                     const readyRule = this.stateManager.canActorTransition('leader', issue.issue_type, issue.state, 'ready_to_close');
@@ -234,6 +268,10 @@ class MemoryEngine {
                         this.issuesRepo.update({ id, state: 'verified', status: 'in_progress', actor });
                     }
                 }
+                const verified = this.issuesRepo.findById(id);
+                if (verified.state !== 'verified') {
+                    throw new Error(`Task ${id} must be verified by a leader before close (state=${verified.state})`);
+                }
             }
             const closed = this.issuesRepo.markClosed(id, reason);
             this.eventRepo.log(id, 'closed', actor, { reason });
@@ -241,6 +279,17 @@ class MemoryEngine {
         });
         const closed = tx();
         this.rebuildDerivedState();
+        this.recordTransitionCheckpoint('close', {
+            feature: closed.feature_slug,
+            command: 'close',
+            payload: {
+                issueId: closed.id,
+                actor,
+                reason,
+                state: closed.state,
+                status: closed.status,
+            },
+        });
         return this.toIssueView(closed);
     }
     release(id, actor) {
@@ -419,6 +468,84 @@ class MemoryEngine {
             stalled,
         };
     }
+    checkpointStore(input) {
+        const row = this.checkpointRepo.create({
+            runId: input.runId,
+            feature: input.feature,
+            command: input.command,
+            step: input.step,
+            type: input.type ?? 'manual',
+            payload: input.payload ?? {},
+        });
+        return this.toCheckpointView(row);
+    }
+    checkpointLatest(input = {}) {
+        const row = this.checkpointRepo.latest(input);
+        if (!row)
+            return null;
+        return this.toCheckpointView(row);
+    }
+    resumeBootstrap(input = {}) {
+        const requestedRunId = input.runId?.trim() ?? '';
+        let feature = input.feature?.trim() ?? '';
+        const limit = Math.max(1, Math.min(input.limit ?? 8, 50));
+        let activeRun = null;
+        if (requestedRunId) {
+            activeRun = this.runGet(requestedRunId);
+        }
+        else {
+            activeRun = this.runActive(feature || undefined, 'team') ?? this.runActive(feature || undefined, 'solo');
+        }
+        const runId = requestedRunId || activeRun?.id || '';
+        if (!feature && activeRun?.feature) {
+            feature = activeRun.feature;
+        }
+        const reconciled = this.sessionReconcile({ runId: runId || undefined, feature: feature || undefined });
+        const checkpoint = this.checkpointLatest({ runId: runId || undefined, feature: feature || undefined });
+        if (!feature && checkpoint?.feature) {
+            feature = checkpoint.feature;
+        }
+        const phaseInfo = feature ? this.phaseGet({ feature }) : null;
+        const phase = phaseInfo && typeof phaseInfo.phase === 'string' ? phaseInfo.phase : '';
+        const stats = this.stats(feature || undefined);
+        const ready = this.ready({ feature: feature || undefined, limit });
+        const prime = this.prime({ feature: feature || undefined, limit });
+        const recentCheckpoints = this.checkpointRepo
+            .listRecent(5, { runId: runId || undefined, feature: feature || undefined })
+            .map((row) => this.toCheckpointView(row));
+        const nextCommand = this.suggestResumeCommand({
+            run: activeRun,
+            feature,
+            phase,
+        });
+        const bootstrap = {
+            recoveredAt: nowIso(),
+            runId,
+            feature,
+            phase,
+            activeRun,
+            checkpoint,
+            recentCheckpoints,
+            reconciled,
+            stats,
+            ready,
+            prime,
+            nextCommand,
+        };
+        this.recordTransitionCheckpoint('resume-bootstrap', {
+            runId,
+            feature,
+            command: 'resume-bootstrap',
+            type: 'resume',
+            payload: {
+                nextCommand,
+                ready: ready.length,
+                open: stats.open,
+                inProgress: stats.in_progress,
+            },
+        });
+        return bootstrap;
+    }
     addDependency(input) {
         if (!this.issuesRepo.exists(input.issueId)) {
             throw new Error(`Issue not found: ${input.issueId}`);
@@ -449,6 +576,27 @@ class MemoryEngine {
             issueId: input.issueId,
             dependsOnId: input.dependsOnId,
             depType: input.depType ?? 'blocks',
+        };
+    }
+    removeDependency(input) {
+        if (!this.issuesRepo.exists(input.issueId)) {
+            throw new Error(`Issue not found: ${input.issueId}`);
+        }
+        if (!this.issuesRepo.exists(input.dependsOnId)) {
+            throw new Error(`Dependency issue not found: ${input.dependsOnId}`);
+        }
+        const tx = this.db.connection.transaction(() => {
+            this.dependencyRepo.remove(input.issueId, input.dependsOnId);
+            this.eventRepo.log(input.issueId, 'dependency_removed', 'leader', {
+                dependsOnId: input.dependsOnId,
+            });
+        });
+        tx();
+        this.rebuildDerivedState();
+        return {
+            ok: true,
+            issueId: input.issueId,
+            dependsOnId: input.dependsOnId,
         };
     }
     graph(feature) {
@@ -490,6 +638,14 @@ class MemoryEngine {
     }
     phaseSet(input) {
         const row = this.phaseRepo.set(input.feature, input.phase);
+        this.recordTransitionCheckpoint('phase-set', {
+            feature: row.feature_slug,
+            command: 'phase-set',
+            payload: {
+                feature: row.feature_slug,
+                phase: row.phase,
+            },
+        });
         return {
             ok: true,
             feature: row.feature_slug,
@@ -498,324 +654,221 @@ class MemoryEngine {
         };
     }
     exportJsonl(input = {}) {
-        const outputPath = input.outputPath
-            ? node_path_1.default.resolve(this.workspaceRoot, input.outputPath)
-            : node_path_1.default.join(this.workspaceRoot, DEFAULT_EXPORT_PATH);
-        const tempPath = `${outputPath}.${process.pid}.tmp`;
-        const payload = this.collectExportRows();
-        const text = payload.map((row) => JSON.stringify(row)).join('\n');
-        node_fs_1.default.mkdirSync(node_path_1.default.dirname(outputPath), { recursive: true });
-        node_fs_1.default.writeFileSync(tempPath, text.length > 0 ? `${text}\n` : '', 'utf-8');
-        node_fs_1.default.renameSync(tempPath, outputPath);
-        return {
-            ok: true,
-            outputPath,
-            lines: payload.length,
-        };
+        return this.syncService.exportJsonl(input);
     }
     importJsonl(input = {}) {
-        const inputPath = input.inputPath
-            ? node_path_1.default.resolve(this.workspaceRoot, input.inputPath)
-            : node_path_1.default.join(this.workspaceRoot, DEFAULT_EXPORT_PATH);
-        if (!node_fs_1.default.existsSync(inputPath)) {
-            throw new Error(`Import file not found: ${inputPath}`);
-        }
-        const content = node_fs_1.default.readFileSync(inputPath, 'utf-8');
-        const lines = content
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter((line) => line.length > 0);
-        let imported = 0;
-        const tx = this.db.connection.transaction(() => {
-            for (const line of lines) {
-                const entry = JSON.parse(line);
-                this.upsertImportedRow(entry.table, entry.row);
-                imported++;
-            }
-        });
-        tx();
-        this.rebuildDerivedState();
-        return {
-            ok: true,
-            inputPath,
-            lines: lines.length,
-            imported,
-        };
+        return this.syncService.importJsonl(input);
     }
     sync(input = {}) {
-        const exported = this.exportJsonl(input);
-        const outputPath = String(exported.outputPath);
-        const relativePath = node_path_1.default.relative(this.workspaceRoot, outputPath) || DEFAULT_EXPORT_PATH;
-        const gitAdd = (0, node_child_process_1.spawnSync)('git', ['add', relativePath], {
-            cwd: this.workspaceRoot,
-            encoding: 'utf-8',
-        });
-        const gitExitCode = gitAdd.status ?? (gitAdd.error ? 1 : 0);
-        if (gitExitCode !== 0) {
-            const detail = gitAdd.stderr?.trim() || gitAdd.error?.message || `exit code ${gitExitCode}`;
-            throw new Error(`git add failed for ${relativePath}: ${detail}`);
-        }
-        return {
-            ...exported,
-            git: {
-                exitCode: gitExitCode,
-                stdout: gitAdd.stdout?.trim() ?? '',
-                stderr: gitAdd.stderr?.trim() ?? '',
-                error: gitAdd.error?.message ?? '',
-            },
-        };
+        return this.syncService.sync(input);
     }
     sessionSetup(input) {
-        if (!input.runId.trim()) {
-            throw new Error('runId is required');
-        }
-        if (!input.feature.trim()) {
-            throw new Error('feature is required');
-        }
-        const tasks = (input.tasks.length > 0
-            ? input.tasks
-            : this.ready({ feature: input.feature, limit: 20 }).map((issue, index) => ({
-                issueId: issue.id,
-                branch: `task/${issue.id}`,
-                worktreePath: node_path_1.default.join(this.workspaceRoot, '.cnogo', 'worktrees', input.runId, issue.id),
-                mergeOrder: index,
-            })))
-            .map((task) => ({
-            ...task,
-            worktreePath: node_path_1.default.isAbsolute(task.worktreePath)
-                ? task.worktreePath
-                : node_path_1.default.resolve(this.workspaceRoot, task.worktreePath),
-        }));
-        if (this.isGitRepository()) {
-            const setupResults = this.prepareSessionWorktrees(tasks, input.baseBranch ?? 'HEAD');
-            const session = this.sessionRepo.create({
-                ...input,
-                tasks,
-            });
-            this.sessionRepo.logEvent(session.id, 'session_setup_git_assets', {
-                baseBranch: input.baseBranch ?? 'HEAD',
-                created: setupResults.filter((entry) => entry.branchCreated || entry.worktreeCreated).length,
-                reused: setupResults.filter((entry) => !entry.branchCreated && !entry.worktreeCreated).length,
-            });
-            return this.toSessionStatusView(session);
-        }
-        const session = this.sessionRepo.create({
-            ...input,
-            tasks,
+        const view = this.sessionService.sessionSetup(input);
+        this.recordTransitionCheckpoint('session-setup', {
+            runId: input.runId,
+            feature: input.feature,
+            command: 'session-setup',
+            payload: {
+                runId: input.runId,
+                feature: input.feature,
+                status: view.session.status,
+                baseBranch: view.session.baseBranch,
+                baseCommit: view.session.baseCommit,
+                targetBranch: view.session.targetBranch,
+                items: view.items.length,
+                tasks: view.items.map((item) => ({
+                    issueId: item.issueId,
+                    branch: item.branch,
+                    mergeOrder: item.mergeOrder,
+                    status: item.status,
+                })),
+            },
         });
-        this.sessionRepo.logEvent(session.id, 'session_setup_no_git', {
-            note: 'No git repository detected; worktrees and branches were not created.',
-        });
-        return this.toSessionStatusView(session);
+        return view;
     }
     sessionStatus(input) {
-        const session = this.sessionRepo.getByRunId(input.runId);
-        if (!session) {
-            throw new Error(`Session not found: ${input.runId}`);
-        }
-        return this.toSessionStatusView(session);
+        return this.sessionService.sessionStatus(input);
     }
     sessionMerge(input) {
+        const result = this.sessionService.sessionMerge(input);
         const session = this.sessionRepo.getByRunId(input.runId);
-        if (!session) {
-            throw new Error(`Session not found: ${input.runId}`);
-        }
-        const items = this.sessionRepo.getItems(session.id);
-        const pending = items.filter((item) => item.status === 'pending');
-        if (pending.length === 0) {
-            this.sessionRepo.updateStatus(session.id, 'merged', { mergedIndex: items.length - 1 });
-            this.sessionRepo.logEvent(session.id, 'session_merge_noop', {});
-            return {
-                ok: true,
-                runId: input.runId,
-                merged: 0,
-                status: 'merged',
-            };
-        }
-        const isGitRepo = this.runGit(['rev-parse', '--is-inside-work-tree']).exitCode === 0;
-        if (!isGitRepo) {
-            let mergedCount = 0;
-            for (const item of pending) {
-                this.sessionRepo.updateItem(item.id, {
-                    status: 'merged',
-                    mergedAt: nowIso(),
-                    resolvedTier: 1,
-                });
-                mergedCount++;
-            }
-            this.sessionRepo.updateStatus(session.id, 'merged', { mergedIndex: items.length - 1, resolvedTier: 1 });
-            this.sessionRepo.logEvent(session.id, 'session_merge_no_git', { mergedCount });
-            return {
-                ok: true,
-                runId: input.runId,
-                merged: mergedCount,
-                resolvedTier: 1,
-                note: 'No git repository detected; marked as merged in session state only.',
-            };
-        }
-        const currentBranch = this.runGit(['rev-parse', '--abbrev-ref', 'HEAD']);
-        if (currentBranch.exitCode !== 0) {
-            throw new Error(`Unable to determine current git branch: ${currentBranch.stderr}`);
-        }
-        if (session.target_branch !== 'HEAD' && currentBranch.stdout !== session.target_branch) {
-            const checkout = this.runGit(['checkout', session.target_branch]);
-            if (checkout.exitCode !== 0) {
-                throw new Error(`Failed to checkout target branch ${session.target_branch}: ${checkout.stderr}`);
-            }
-            this.sessionRepo.logEvent(session.id, 'session_merge_checkout_target', {
-                from: currentBranch.stdout,
-                to: session.target_branch,
-            });
-        }
-        let mergedCount = 0;
-        let maxResolvedTier = 0;
-        for (let i = 0; i < pending.length; i++) {
-            const item = pending[i];
-            const tier1 = this.runGit(['merge', '--no-ff', '--no-edit', item.branch]);
-            if (tier1.exitCode === 0) {
-                mergedCount++;
-                maxResolvedTier = Math.max(maxResolvedTier, 1);
-                this.sessionRepo.updateItem(item.id, {
-                    status: 'merged',
-                    mergedAt: nowIso(),
-                    resolvedTier: 1,
-                });
-                this.sessionRepo.logEvent(session.id, 'session_merge_item', {
-                    issueId: item.issue_id,
-                    branch: item.branch,
-                    tier: 1,
-                });
-                continue;
-            }
-            this.runGit(['merge', '--abort']);
-            const tier2 = this.runGit(['merge', '--no-ff', '--no-edit', '-X', 'theirs', item.branch]);
-            if (tier2.exitCode === 0) {
-                mergedCount++;
-                maxResolvedTier = Math.max(maxResolvedTier, 2);
-                this.sessionRepo.updateItem(item.id, {
-                    status: 'merged',
-                    mergedAt: nowIso(),
-                    resolvedTier: 2,
-                });
-                this.sessionRepo.logEvent(session.id, 'session_merge_item', {
-                    issueId: item.issue_id,
-                    branch: item.branch,
-                    tier: 2,
-                    stderr: tier1.stderr,
-                });
-                continue;
-            }
-            this.runGit(['merge', '--abort']);
-            const conflictFiles = this.getGitConflictFiles();
-            this.sessionRepo.updateItem(item.id, {
-                status: 'conflict',
-                conflictFiles,
-                resolvedTier: 3,
-            });
-            const conflictIndex = item.merge_order;
-            this.sessionRepo.updateStatus(session.id, 'conflict', {
-                mergedIndex: Math.max(conflictIndex - 1, mergedCount - 1),
-                conflictIndex,
-                conflictFiles,
-                resolvedTier: 3,
-            });
-            this.sessionRepo.logEvent(session.id, 'session_merge_conflict', {
-                issueId: item.issue_id,
-                branch: item.branch,
-                conflictIndex,
-                conflictFiles,
-                tier1: { exitCode: tier1.exitCode, stderr: tier1.stderr },
-                tier2: { exitCode: tier2.exitCode, stderr: tier2.stderr },
-            });
-            return {
-                ok: false,
-                runId: input.runId,
-                merged: mergedCount,
-                conflictIndex,
-                conflictFiles,
-                resolvedTier: 3,
-                error: `Merge conflict at ${item.branch}`,
-            };
-        }
-        this.sessionRepo.updateStatus(session.id, 'merged', {
-            mergedIndex: session.merged_index + mergedCount,
-            resolvedTier: maxResolvedTier,
-        });
-        this.sessionRepo.logEvent(session.id, 'session_merge_complete', { mergedCount });
-        return {
-            ok: true,
+        const tasks = session ? this.sessionRepo.getItems(session.id) : [];
+        this.recordTransitionCheckpoint('session-merge', {
             runId: input.runId,
-            merged: mergedCount,
-            resolvedTier: maxResolvedTier,
-            status: 'merged',
-        };
+            feature: session?.feature_slug,
+            command: 'session-merge',
+            payload: {
+                runId: input.runId,
+                ok: result.ok !== false,
+                status: session?.status ?? '',
+                targetBranch: session?.target_branch ?? '',
+                mergedIndex: session?.merged_index ?? -1,
+                conflictIndex: session?.conflict_index ?? -1,
+                tasks: tasks.map((item) => ({
+                    issueId: item.issue_id,
+                    branch: item.branch,
+                    mergeOrder: item.merge_order,
+                    status: item.status,
+                    resolvedTier: item.resolved_tier,
+                })),
+            },
+        });
+        return result;
     }
     sessionCleanup(input) {
+        const result = this.sessionService.sessionCleanup(input);
         const session = this.sessionRepo.getByRunId(input.runId);
-        if (!session) {
-            throw new Error(`Session not found: ${input.runId}`);
-        }
-        const items = this.sessionRepo.getItems(session.id);
-        const worktreeResults = [];
-        const branchResults = [];
-        for (const item of items) {
-            if (item.worktree_path && node_fs_1.default.existsSync(item.worktree_path)) {
-                const removeResult = this.runGit(['worktree', 'remove', '--force', item.worktree_path]);
-                worktreeResults.push({
-                    path: item.worktree_path,
-                    removed: removeResult.exitCode === 0,
-                    stderr: removeResult.stderr,
-                });
-            }
-            if (input.deleteBranches) {
-                const branchResult = this.runGit(['branch', '-D', item.branch]);
-                branchResults.push({
+        const tasks = session ? this.sessionRepo.getItems(session.id) : [];
+        this.recordTransitionCheckpoint('session-cleanup', {
+            runId: input.runId,
+            feature: session?.feature_slug,
+            command: 'session-cleanup',
+            payload: {
+                runId: input.runId,
+                status: session?.status ?? 'cleaned',
+                deleteBranches: input.deleteBranches ?? false,
+                targetBranch: session?.target_branch ?? '',
+                tasks: tasks.map((item) => ({
+                    issueId: item.issue_id,
                     branch: item.branch,
-                    deleted: branchResult.exitCode === 0,
-                    stderr: branchResult.stderr,
-                });
+                    mergeOrder: item.merge_order,
+                    status: item.status,
+                    resolvedTier: item.resolved_tier,
+                })),
+            },
+        });
+        return result;
+    }
+    sessionReconcile(input = {}) {
+        const result = this.sessionService.sessionReconcile(input);
+        const missingRuns = Array.isArray(result.missingRuns)
+            ? (result.missingRuns ?? []).filter((runId) => typeof runId === 'string' && runId.trim().length > 0)
+            : [];
+        if (missingRuns.length === 0 && !input.runId?.trim()) {
+            const checkpointCandidates = this.checkpointRepo.listRecent(25, {
+                feature: input.feature?.trim() || undefined,
+            });
+            for (const row of checkpointCandidates) {
+                const runId = row.run_id.trim();
+                if (!runId)
+                    continue;
+                if (this.sessionRepo.getByRunId(runId))
+                    continue;
+                if (!missingRuns.includes(runId)) {
+                    missingRuns.push(runId);
+                }
             }
         }
-        this.sessionRepo.updateStatus(session.id, 'cleaned', {
-            cleanedAt: nowIso(),
-        });
-        this.sessionRepo.logEvent(session.id, 'session_cleanup', {
-            deleteBranches: !!input.deleteBranches,
-            worktrees: worktreeResults.length,
-            branches: branchResults.length,
+        const checkpointFallback = this.reconcileMissingRunsFromCheckpoints(missingRuns);
+        this.recordTransitionCheckpoint('session-reconcile', {
+            command: 'session-reconcile',
+            payload: {
+                ...result,
+                checkpointFallback,
+            },
         });
         return {
-            ok: true,
-            runId: input.runId,
-            worktrees: worktreeResults,
-            branches: branchResults,
+            ...result,
+            checkpointFallback,
         };
     }
-    sessionReconcile() {
-        const activeSessions = this.sessionRepo.getActiveSessions();
-        const repaired = [];
-        for (const session of activeSessions) {
-            const items = this.sessionRepo.getItems(session.id);
-            const allMerged = items.length > 0 && items.every((item) => item.status === 'merged');
-            if (allMerged && session.status !== 'merged') {
-                this.sessionRepo.updateStatus(session.id, 'merged', {
-                    mergedIndex: Math.max(...items.map((item) => item.merge_order)),
-                    resolvedTier: Math.max(1, ...items.map((item) => item.resolved_tier)),
-                });
-                this.sessionRepo.logEvent(session.id, 'session_reconciled', { from: session.status, to: 'merged' });
-                repaired.push({
-                    runId: session.run_id,
-                    from: session.status,
-                    to: 'merged',
-                    reason: 'all items merged',
-                });
-            }
+    runStart(input) {
+        const run = this.orchestratorRepo.startRun({
+            runId: input.runId,
+            feature: input.feature?.trim() ?? '',
+            mode: input.mode ?? 'team',
+            command: input.command ?? '',
+            metadata: input.metadata ?? {},
+        });
+        this.recordTransitionCheckpoint('run-start', {
+            runId: run.id,
+            feature: run.feature_slug,
+            command: 'run-start',
+            payload: {
+                runId: run.id,
+                feature: run.feature_slug,
+                mode: run.mode,
+                status: run.status,
+                command: run.command,
+            },
+        });
+        return this.toRunView(run);
+    }
+    runActive(feature, mode) {
+        const row = this.orchestratorRepo.getActiveRun(feature, mode);
+        return row ? this.toRunView(row) : null;
+    }
+    runList(input = {}) {
+        return this.orchestratorRepo.listRuns(input).map((row) => this.toRunView(row));
+    }
+    runGet(runId) {
+        const row = this.orchestratorRepo.getRun(runId);
+        if (!row) {
+            throw new Error(`Run not found: ${runId}`);
         }
-        return {
-            ok: true,
-            activeSessions: activeSessions.length,
-            repaired,
-        };
+        return this.toRunView(row);
+    }
+    runComplete(input) {
+        const row = this.orchestratorRepo.completeRun({
+            runId: input.runId,
+            status: input.status ?? 'completed',
+            metadata: input.metadata,
+        });
+        this.recordTransitionCheckpoint('run-complete', {
+            runId: row.id,
+            feature: row.feature_slug,
+            command: 'run-complete',
+            payload: {
+                runId: row.id,
+                status: row.status,
+            },
+        });
+        return this.toRunView(row);
+    }
+    agentSessionStart(input) {
+        const row = this.orchestratorRepo.startAgentSession(input);
+        return this.toAgentSessionView(row);
+    }
+    agentSessionUpdate(input) {
+        const row = this.orchestratorRepo.updateAgentSession(input);
+        return this.toAgentSessionView(row);
+    }
+    agentSessionComplete(input) {
+        const row = this.orchestratorRepo.completeAgentSession(input);
+        return this.toAgentSessionView(row);
+    }
+    agentMessageSend(input) {
+        if (!this.orchestratorRepo.getRun(input.runId)) {
+            throw new Error(`Run not found: ${input.runId}`);
+        }
+        const row = this.agentMessageRepo.send(input);
+        return this.toAgentMessageView(row);
+    }
+    agentMessageList(input) {
+        return this.agentMessageRepo.list(input).map((row) => this.toAgentMessageView(row));
+    }
+    agentMessageRead(input) {
+        const row = this.agentMessageRepo.markRead(input);
+        return this.toAgentMessageView(row);
+    }
+    orchestratorEvent(input) {
+        const row = this.orchestratorRepo.logEvent(input);
+        this.recordTransitionCheckpoint('orchestrator-event', {
+            runId: input.runId,
+            command: 'orchestrator-event',
+            payload: {
+                eventType: input.eventType,
+                level: input.level ?? 'info',
+                agentName: input.agentName ?? '',
+            },
+        });
+        return this.toOrchestratorEventView(row);
+    }
+    runSnapshot(runId) {
+        const run = this.runGet(runId);
+        const sessions = this.orchestratorRepo.listAgentSessions(runId).map((row) => this.toAgentSessionView(row));
+        const events = this.orchestratorRepo.listEvents(runId).map((row) => this.toOrchestratorEventView(row));
+        return { run, sessions, events };
     }
     toIssueView(issue) {
         const deps = this.dependencyRepo.listForIssue(issue.id).map((dep) => ({
@@ -849,6 +902,203 @@ class MemoryEngine {
             deps,
             blocksIssues,
         };
+    }
+    toRunView(row) {
+        return {
+            id: row.id,
+            feature: row.feature_slug,
+            mode: row.mode,
+            command: row.command,
+            status: row.status,
+            startedAt: row.started_at,
+            completedAt: row.completed_at,
+            metadata: (0, shared_js_1.parseJson)(row.metadata, {}),
+        };
+    }
+    toAgentSessionView(row) {
+        return {
+            id: row.id,
+            runId: row.run_id,
+            agentName: row.agent_name,
+            capability: row.capability,
+            taskId: row.task_id,
+            parentAgent: row.parent_agent,
+            state: row.state,
+            turns: row.turns,
+            startedAt: row.started_at,
+            lastActivityAt: row.last_activity_at,
+            completedAt: row.completed_at,
+            metadata: (0, shared_js_1.parseJson)(row.metadata, {}),
+        };
+    }
+    toOrchestratorEventView(row) {
+        return {
+            id: row.id,
+            runId: row.run_id,
+            sessionId: row.session_id,
+            agentName: row.agent_name,
+            eventType: row.event_type,
+            level: row.level,
+            data: (0, shared_js_1.parseJson)(row.data, {}),
+            createdAt: row.created_at,
+        };
+    }
+    toAgentMessageView(row) {
+        return {
+            id: row.id,
+            runId: row.run_id,
+            fromAgent: row.from_agent,
+            toAgent: row.to_agent,
+            subject: row.subject,
+            body: row.body,
+            status: row.status,
+            createdAt: row.created_at,
+            readAt: row.read_at,
+            metadata: (0, shared_js_1.parseJson)(row.metadata, {}),
+        };
+    }
+    toCheckpointView(row) {
+        return {
+            id: row.id,
+            runId: row.run_id,
+            feature: row.feature_slug,
+            command: row.command,
+            step: row.step,
+            type: row.checkpoint_type,
+            payload: (0, shared_js_1.parseJson)(row.payload, {}),
+            createdAt: row.created_at,
+        };
+    }
+    reconcileMissingRunsFromCheckpoints(runIds) {
+        const recovered = [];
+        let closedIssues = 0;
+        const uniqueRunIds = [...new Set(runIds.filter((runId) => runId.trim().length > 0))];
+        for (const runId of uniqueRunIds) {
+            const checkpoints = this.checkpointRepo.listRecent(25, { runId });
+            if (checkpoints.length === 0) {
+                continue;
+            }
+            const latest = checkpoints[0];
+            const mergedByCheckpoint = checkpoints.some((row) => this.checkpointIndicatesMerged(row));
+            const taskHints = this.extractCheckpointTaskHints(checkpoints);
+            let closedForRun = 0;
+            for (const task of taskHints) {
+                const mergedByTaskStatus = task.status === 'merged';
+                const mergedByAncestry = !!task.branch
+                    && this.sessionService.isBranchMergedIntoTarget(task.branch, task.targetBranch || 'HEAD').merged;
+                if (!(mergedByCheckpoint || mergedByTaskStatus || mergedByAncestry)) {
+                    continue;
+                }
+                const reason = mergedByCheckpoint
+                    ? `reconciled:checkpoint:${latest.step}`
+                    : mergedByTaskStatus
+                        ? 'reconciled:checkpoint-task-status'
+                        : 'reconciled:checkpoint-git-ancestry';
+                if (this.sessionService.closeIssueFromReconcile(task.issueId, reason)) {
+                    closedForRun += 1;
+                }
+            }
+            closedIssues += closedForRun;
+            recovered.push({
+                runId,
+                checkpointId: latest.id,
+                step: latest.step,
+                tasks: taskHints.length,
+                closedIssues: closedForRun,
+                mergedByCheckpoint,
+            });
+        }
+        return {
+            recoveredRuns: recovered.length,
+            closedIssues,
+            recovered,
+        };
+    }
+    extractCheckpointTaskHints(rows) {
+        const byIssueId = new Map();
+        for (const row of rows.slice().reverse()) {
+            const payload = (0, shared_js_1.parseJson)(row.payload, {});
+            const defaultTargetBranch = typeof payload.targetBranch === 'string' ? payload.targetBranch : '';
+            const tasksRaw = Array.isArray(payload.tasks) ? payload.tasks : [];
+            for (const task of tasksRaw) {
+                if (!task || typeof task !== 'object')
+                    continue;
+                const typed = task;
+                const issueId = typeof typed.issueId === 'string'
+                    ? typed.issueId.trim()
+                    : (typeof typed.id === 'string' ? typed.id.trim() : '');
+                if (!issueId)
+                    continue;
+                byIssueId.set(issueId, {
+                    issueId,
+                    branch: typeof typed.branch === 'string' ? typed.branch.trim() : '',
+                    targetBranch: typeof typed.targetBranch === 'string'
+                        ? typed.targetBranch.trim()
+                        : defaultTargetBranch,
+                    status: typeof typed.status === 'string' ? typed.status.trim() : '',
+                });
+            }
+        }
+        return [...byIssueId.values()];
+    }
+    checkpointIndicatesMerged(row) {
+        if (row.step === 'session-cleanup') {
+            return true;
+        }
+        if (row.step !== 'session-merge') {
+            return false;
+        }
+        const payload = (0, shared_js_1.parseJson)(row.payload, {});
+        if (payload.ok === false) {
+            return false;
+        }
+        const status = typeof payload.status === 'string' ? payload.status : '';
+        return status === 'merged';
+    }
+    suggestResumeCommand(input) {
+        const featurePart = input.feature ? ` ${input.feature}` : '';
+        if (input.run?.status === 'active') {
+            if (input.run.mode === 'team') {
+                return `/team status${featurePart}`;
+            }
+            return `/status`;
+        }
+        const phaseMap = {
+            discuss: '/plan',
+            plan: '/implement',
+            implement: '/verify',
+            verify: '/review',
+            review: '/ship',
+        };
+        const base = phaseMap[input.phase] ?? '/status';
+        if (base === '/status' || !input.feature) {
+            return base;
+        }
+        return `${base}${featurePart}`;
+    }
+    isWorkerActor(actor) {
+        const normalized = actor.trim().toLowerCase();
+        if (!normalized)
+            return false;
+        return normalized === 'worker'
+            || normalized.startsWith('worker-')
+            || normalized.startsWith('impl-')
+            || normalized.includes('implementer');
+    }
+    recordTransitionCheckpoint(inputStep, input) {
+        try {
+            this.checkpointRepo.create({
+                runId: input.runId,
+                feature: input.feature,
+                command: input.command,
+                step: inputStep,
+                type: input.type ?? 'transition',
+                payload: input.payload ?? {},
+            });
+        }
+        catch {
+            // Checkpoint persistence should not fail the primary command path.
+        }
     }
     rebuildDerivedState() {
         this.rebuildDependencyEngine();
@@ -893,295 +1143,6 @@ class MemoryEngine {
             }
         }
         throw new Error('Could not generate unique issue id');
-    }
-    collectExportRows() {
-        const rows = [];
-        for (const issue of this.issuesRepo.listAll()) {
-            rows.push({ table: 'issues', row: issue });
-        }
-        for (const dep of this.dependencyRepo.list()) {
-            rows.push({ table: 'dependencies', row: dep });
-        }
-        for (const event of this.eventRepo.listAll()) {
-            rows.push({ table: 'events', row: event });
-        }
-        for (const label of this.labelRepo.listAll()) {
-            rows.push({ table: 'labels', row: label });
-        }
-        const phases = this.db.connection.prepare('SELECT * FROM feature_phases ORDER BY feature_slug ASC').all();
-        for (const row of phases) {
-            rows.push({ table: 'feature_phases', row });
-        }
-        const sessions = this.db.connection.prepare('SELECT * FROM worktree_sessions ORDER BY created_at ASC').all();
-        for (const row of sessions) {
-            rows.push({ table: 'worktree_sessions', row });
-        }
-        const items = this.db.connection.prepare('SELECT * FROM worktree_items ORDER BY session_id ASC, merge_order ASC').all();
-        for (const row of items) {
-            rows.push({ table: 'worktree_items', row });
-        }
-        const worktreeEvents = this.db.connection.prepare('SELECT * FROM worktree_events ORDER BY id ASC').all();
-        for (const row of worktreeEvents) {
-            rows.push({ table: 'worktree_events', row });
-        }
-        return rows;
-    }
-    upsertImportedRow(table, row) {
-        switch (table) {
-            case 'issues':
-                this.db.connection
-                    .prepare(`
-            INSERT INTO issues(
-              id, content_hash, title, description, status, state, issue_type, priority,
-              assignee, owner_actor, feature_slug, plan_number, phase, close_reason,
-              metadata, created_at, updated_at, closed_at
-            ) VALUES(
-              @id, @content_hash, @title, @description, @status, @state, @issue_type, @priority,
-              @assignee, @owner_actor, @feature_slug, @plan_number, @phase, @close_reason,
-              @metadata, @created_at, @updated_at, @closed_at
-            )
-            ON CONFLICT(id) DO UPDATE SET
-              content_hash = excluded.content_hash,
-              title = excluded.title,
-              description = excluded.description,
-              status = excluded.status,
-              state = excluded.state,
-              issue_type = excluded.issue_type,
-              priority = excluded.priority,
-              assignee = excluded.assignee,
-              owner_actor = excluded.owner_actor,
-              feature_slug = excluded.feature_slug,
-              plan_number = excluded.plan_number,
-              phase = excluded.phase,
-              close_reason = excluded.close_reason,
-              metadata = excluded.metadata,
-              created_at = excluded.created_at,
-              updated_at = excluded.updated_at,
-              closed_at = excluded.closed_at
-          `)
-                    .run(row);
-                break;
-            case 'dependencies':
-                this.db.connection
-                    .prepare(`
-            INSERT INTO dependencies(issue_id, depends_on_id, dep_type, created_at)
-            VALUES(@issue_id, @depends_on_id, @dep_type, @created_at)
-            ON CONFLICT(issue_id, depends_on_id) DO UPDATE SET
-              dep_type = excluded.dep_type,
-              created_at = excluded.created_at
-          `)
-                    .run(row);
-                break;
-            case 'events':
-                this.db.connection
-                    .prepare(`
-            INSERT OR IGNORE INTO events(id, issue_id, event_type, actor, data, created_at)
-            VALUES(@id, @issue_id, @event_type, @actor, @data, @created_at)
-          `)
-                    .run(row);
-                break;
-            case 'labels':
-                this.db.connection
-                    .prepare(`
-            INSERT INTO labels(issue_id, label)
-            VALUES(@issue_id, @label)
-            ON CONFLICT(issue_id, label) DO NOTHING
-          `)
-                    .run(row);
-                break;
-            case 'feature_phases':
-                this.db.connection
-                    .prepare(`
-            INSERT INTO feature_phases(feature_slug, phase, updated_at)
-            VALUES(@feature_slug, @phase, @updated_at)
-            ON CONFLICT(feature_slug) DO UPDATE SET
-              phase = excluded.phase,
-              updated_at = excluded.updated_at
-          `)
-                    .run(row);
-                break;
-            case 'worktree_sessions':
-                this.db.connection
-                    .prepare(`
-            INSERT INTO worktree_sessions(
-              id, run_id, feature_slug, base_branch, target_branch,
-              merge_order, status, created_at, updated_at,
-              merged_index, conflict_index, conflict_files, resolved_tier, cleaned_at
-            ) VALUES(
-              @id, @run_id, @feature_slug, @base_branch, @target_branch,
-              @merge_order, @status, @created_at, @updated_at,
-              @merged_index, @conflict_index, @conflict_files, @resolved_tier, @cleaned_at
-            )
-            ON CONFLICT(run_id) DO UPDATE SET
-              feature_slug = excluded.feature_slug,
-              base_branch = excluded.base_branch,
-              target_branch = excluded.target_branch,
-              merge_order = excluded.merge_order,
-              status = excluded.status,
-              created_at = excluded.created_at,
-              updated_at = excluded.updated_at,
-              merged_index = excluded.merged_index,
-              conflict_index = excluded.conflict_index,
-              conflict_files = excluded.conflict_files,
-              resolved_tier = excluded.resolved_tier,
-              cleaned_at = excluded.cleaned_at
-          `)
-                    .run(row);
-                break;
-            case 'worktree_items':
-                this.db.connection
-                    .prepare(`
-            INSERT INTO worktree_items(
-              id, session_id, issue_id, branch, worktree_path, merge_order,
-              status, merged_at, conflict_files, resolved_tier, created_at, updated_at
-            ) VALUES(
-              @id, @session_id, @issue_id, @branch, @worktree_path, @merge_order,
-              @status, @merged_at, @conflict_files, @resolved_tier, @created_at, @updated_at
-            )
-            ON CONFLICT(session_id, issue_id) DO UPDATE SET
-              branch = excluded.branch,
-              worktree_path = excluded.worktree_path,
-              merge_order = excluded.merge_order,
-              status = excluded.status,
-              merged_at = excluded.merged_at,
-              conflict_files = excluded.conflict_files,
-              resolved_tier = excluded.resolved_tier,
-              created_at = excluded.created_at,
-              updated_at = excluded.updated_at
-          `)
-                    .run(row);
-                break;
-            case 'worktree_events':
-                this.db.connection
-                    .prepare(`
-            INSERT OR IGNORE INTO worktree_events(id, session_id, event_type, data, created_at)
-            VALUES(@id, @session_id, @event_type, @data, @created_at)
-          `)
-                    .run(row);
-                break;
-            default:
-                break;
-        }
-    }
-    runGit(args) {
-        const result = (0, node_child_process_1.spawnSync)('git', args, {
-            cwd: this.workspaceRoot,
-            encoding: 'utf-8',
-        });
-        return {
-            exitCode: result.status ?? (result.error ? 1 : 0),
-            stdout: result.stdout?.trim() ?? '',
-            stderr: result.stderr?.trim() ?? (result.error?.message ?? ''),
-        };
-    }
-    getGitConflictFiles() {
-        const result = this.runGit(['diff', '--name-only', '--diff-filter=U']);
-        if (result.exitCode !== 0) {
-            return [];
-        }
-        return result.stdout
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter((line) => line.length > 0);
-    }
-    isGitRepository() {
-        return this.runGit(['rev-parse', '--is-inside-work-tree']).exitCode === 0;
-    }
-    listKnownWorktrees() {
-        const result = this.runGit(['worktree', 'list', '--porcelain']);
-        if (result.exitCode !== 0) {
-            return new Set();
-        }
-        const paths = new Set();
-        for (const line of result.stdout.split(/\r?\n/)) {
-            if (!line.startsWith('worktree '))
-                continue;
-            const worktreePath = line.slice('worktree '.length).trim();
-            if (!worktreePath)
-                continue;
-            paths.add(node_path_1.default.resolve(worktreePath));
-        }
-        return paths;
-    }
-    prepareSessionWorktrees(tasks, baseBranch) {
-        const knownWorktrees = this.listKnownWorktrees();
-        const results = [];
-        for (const task of tasks) {
-            const branchRef = `refs/heads/${task.branch}`;
-            const branchExists = this.runGit(['show-ref', '--verify', branchRef]).exitCode === 0;
-            let branchCreated = false;
-            if (!branchExists) {
-                const createBranch = this.runGit(['branch', task.branch, baseBranch]);
-                if (createBranch.exitCode !== 0) {
-                    throw new Error(`Failed to create branch ${task.branch} from ${baseBranch}: ${createBranch.stderr}`);
-                }
-                branchCreated = true;
-            }
-            const worktreePath = node_path_1.default.resolve(task.worktreePath);
-            let worktreeCreated = false;
-            if (!knownWorktrees.has(worktreePath)) {
-                if (node_fs_1.default.existsSync(worktreePath)) {
-                    throw new Error(`Worktree path already exists and is not registered: ${worktreePath}`);
-                }
-                node_fs_1.default.mkdirSync(node_path_1.default.dirname(worktreePath), { recursive: true });
-                const addWorktree = this.runGit(['worktree', 'add', worktreePath, task.branch]);
-                if (addWorktree.exitCode !== 0) {
-                    throw new Error(`Failed to create worktree ${worktreePath}: ${addWorktree.stderr}`);
-                }
-                knownWorktrees.add(worktreePath);
-                worktreeCreated = true;
-            }
-            results.push({
-                issueId: task.issueId,
-                branch: task.branch,
-                worktreePath,
-                branchCreated,
-                worktreeCreated,
-            });
-        }
-        return results;
-    }
-    toSessionStatusView(session) {
-        const items = this.sessionRepo.getItems(session.id);
-        const events = this.sessionRepo.listEvents(session.id);
-        return {
-            session: {
-                id: session.id,
-                runId: session.run_id,
-                feature: session.feature_slug,
-                baseBranch: session.base_branch,
-                targetBranch: session.target_branch,
-                status: session.status,
-                mergeOrder: (0, shared_js_1.parseJson)(session.merge_order, []),
-                mergedIndex: session.merged_index,
-                conflictIndex: session.conflict_index,
-                conflictFiles: (0, shared_js_1.parseJson)(session.conflict_files, []),
-                resolvedTier: session.resolved_tier,
-                createdAt: session.created_at,
-                updatedAt: session.updated_at,
-                cleanedAt: session.cleaned_at,
-            },
-            items: items.map((item) => this.toSessionItem(item)),
-            events: events.map((event) => ({
-                id: event.id,
-                eventType: event.event_type,
-                data: (0, shared_js_1.parseJson)(event.data, {}),
-                createdAt: event.created_at,
-            })),
-        };
-    }
-    toSessionItem(item) {
-        return {
-            id: item.id,
-            issueId: item.issue_id,
-            branch: item.branch,
-            worktreePath: item.worktree_path,
-            mergeOrder: item.merge_order,
-            status: item.status,
-            mergedAt: item.merged_at,
-            conflictFiles: (0, shared_js_1.parseJson)(item.conflict_files, []),
-            resolvedTier: item.resolved_tier,
-        };
     }
 }
 exports.MemoryEngine = MemoryEngine;

@@ -14,7 +14,7 @@ export declare class ArtifactManager {
      */
     getArtifactPath(feature: string, type: ArtifactType, planNumber?: number): string;
     /**
-     * Read and parse an artifact from disk.
+     * Read and parse an artifact from disk, with schema validation.
      */
     read<T extends ArtifactData>(feature: string, type: ArtifactType, planNumber?: number): Promise<T | null>;
     /**

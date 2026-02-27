@@ -61,6 +61,7 @@ const MEMORY_TOOL_MAPPINGS = [
     { toolId: 'memory_stalled', command: 'stalled' },
     { toolId: 'memory_checkpoint', command: 'checkpoint' },
     { toolId: 'memory_add_dep', command: 'add-dep' },
+    { toolId: 'memory_remove_dep', command: 'remove-dep' },
     { toolId: 'memory_graph', command: 'graph' },
     { toolId: 'memory_cycles', command: 'cycles' },
     { toolId: 'memory_phase_get', command: 'phase-get' },

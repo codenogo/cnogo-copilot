@@ -13,6 +13,7 @@ export declare class IssuesRepository {
     create(id: string, input: CreateIssueInput): MemoryIssueRow;
     update(input: UpdateIssueInput): MemoryIssueRow;
     markClosed(id: string, reason: string): MemoryIssueRow;
+    claimOpen(id: string, actor: string): MemoryIssueRow | null;
     incrementChildCounter(parentId: string): number;
     stats(): Record<string, number>;
 }

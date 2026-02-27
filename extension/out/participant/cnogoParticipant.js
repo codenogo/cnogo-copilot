@@ -38,7 +38,7 @@ const vscode = __importStar(require("vscode"));
 const commandRouter_js_1 = require("./commandRouter.js");
 const followUpProvider_js_1 = require("./followUpProvider.js");
 const responseStreamer_js_1 = require("./responseStreamer.js");
-function registerCnogoParticipant(context, stateMachine, artifactManager, hookManager, budgetManager, handoffManager, sessionTracker, dashboard, memoryService) {
+function registerCnogoParticipant(context, stateMachine, artifactManager, hookManager, budgetManager, handoffManager, sessionTracker, orchestratorService, agentRunner, dashboard, memoryService) {
     const deps = {
         stateMachine,
         artifactManager,
@@ -46,6 +46,8 @@ function registerCnogoParticipant(context, stateMachine, artifactManager, hookMa
         budgetManager,
         handoffManager,
         sessionTracker,
+        orchestratorService,
+        agentRunner,
         dashboard,
         memoryService,
     };
@@ -68,7 +70,7 @@ function registerCnogoParticipant(context, stateMachine, artifactManager, hookMa
                 streamer.markdown('| Verify | `/verify <feature>` | Run verification |\n');
                 streamer.markdown('| Review | `/review` | Code review |\n');
                 streamer.markdown('| Ship | `/ship` | Ship to production |\n');
-                streamer.markdown('\n**Quick actions:** `/quick`, `/team`, `/spawn`, `/status`, `/resume`, `/sync`, `/debug`, `/init`, `/research`, `/doctor`\n');
+                streamer.markdown('\n**Quick actions:** `/quick`, `/team`, `/spawn`, `/status`, `/graph`, `/resume`, `/sync`, `/debug`, `/init`, `/research`, `/doctor`\n');
                 const phase = stateMachine.getPhase();
                 const feature = stateMachine.getFeature();
                 if (feature) {

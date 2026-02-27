@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "feature": "arch-review",
+  "displayName": "End-to-End Architectural Review",
+  "decisions": [
+    {
+      "area": "scope",
+      "decision": "Extension runtime only (fully TypeScript). Python scripts/ are cnogo workflow tooling, not extension runtime.",
+      "rationale": "The extension ships as a VS Code extension with no Python dependency. scripts/ and .claude/commands/ are dev workflow tooling for Claude Code agents."
+    },
+    {
+      "area": "architecture",
+      "decision": "Two-layer system: cnogo Workflow (dev tooling, Python+Claude) develops cnogo Copilot (VS Code extension, TypeScript+SQLite)",
+      "rationale": "Understanding this separation is critical to scoping the review correctly."
+    },
+    {
+      "area": "worktree-safety",
+      "decision": "Session state file needs locking or migration to SQLite; merge state must be validated before operations; cleanup must be idempotent and recoverable",
+      "rationale": "Three critical issues (C1-C3) all stem from the session state file being a shared JSON file with no concurrency control."
+    },
+    {
+      "area": "sqlite-concurrency",
+      "decision": "Task claim needs CAS semantics; blocked_cache needs version tracking or event-based invalidation",
+      "rationale": "Multi-agent worktree setup shares single SQLite DB via symlink. WAL mode helps but doesn't prevent application-level races."
+    },
+    {
+      "area": "process-management",
+      "decision": "Add SIGKILL fallback after SIGTERM grace period; ensure agent sessions always complete in finally blocks",
+      "rationale": "Zombie processes and leaked agent sessions degrade system reliability over time."
+    }
+  ],
+  "constraints": [
+    "Extension runtime must remain fully TypeScript (no Python subprocess calls)",
+    "SQLite via better-sqlite3 is the persistence layer — no external DB dependencies",
+    "All worktree operations must be idempotent and recoverable after crash",
+    "Backward compatibility with existing .cnogo/memory.db schema",
+    "VS Code extension host is single-threaded but spawns child processes"
+  ],
+  "openQuestions": [],
+  "findings": {
+    "critical": [
+      {
+        "id": "C1",
+        "title": "Session state file race condition",
+        "area": "worktree",
+        "description": ".cnogo/worktree-session.json has no locking. Multiple agents sharing via symlink can read/write concurrently. Last-write-wins means merged_so_far arrays can be truncated or duplicated, breaking merge sequence.",
+        "files": ["extension/src/memory/core/sessionService.ts"],
+        "fix": "Move session state to SQLite (worktree_sessions table already exists) or add file locking (flock). Session file becomes read-only cache."
+      },
+      {
+        "id": "C2",
+        "title": "Merge abort leaves repo in bad state",
+        "area": "worktree",
+        "description": "If git merge --abort fails after a conflict, the main repo stays in merge state. No validation of git state (MERGE_HEAD) before starting merge. Next merge attempt fails with 'already in merge'.",
+        "files": ["extension/src/memory/core/sessionService.ts"],
+        "fix": "Check git status for MERGE_HEAD at start of sessionMerge(). If present, abort it. Add git merge --abort in Tier 2 commit failure catch block."
+      },
+      {
+        "id": "C3",
+        "title": "Cleanup not guaranteed on process crash",
+        "area": "worktree",
+        "description": "try/finally in team handler promises cleanup, but process crash means worktrees and branches remain orphaned. No recovery mechanism on next startup.",
+        "files": ["extension/src/memory/core/sessionService.ts", "extension/src/participant/handlers/teamHandler.ts"],
+        "fix": "On session-setup, scan git worktree list for orphaned worktrees and remove them. Add idempotent cleanup that can recover from any intermediate state."
+      }
+    ],
+    "high": [
+      {
+        "id": "H1",
+        "title": "Task claim race — no CAS on assignee",
+        "area": "sqlite",
+        "description": "Two agents can both read a task as pending and both attempt claim(). Second claim overwrites first because there's no compare-and-swap on the assignee field.",
+        "files": ["extension/src/memory/core/engine.ts", "extension/src/memory/core/repositories/issuesRepository.ts"],
+        "fix": "Add WHERE assignee = '' (or IS NULL) to the claim UPDATE statement. Return {ok: false} if no rows affected (already claimed)."
+      },
+      {
+        "id": "H2",
+        "title": "No SIGKILL fallback after SIGTERM",
+        "area": "process",
+        "description": "terminalTool.ts and commands.ts send SIGTERM on timeout but process may ignore it. No second SIGKILL fallback. Zombie processes accumulate.",
+        "files": ["extension/src/tools/terminalTool.ts", "extension/src/participant/utils/commands.ts"],
+        "fix": "After SIGTERM, set 5s grace timer. If process still alive, send SIGKILL."
+      },
+      {
+        "id": "H3",
+        "title": "Blocked cache staleness",
+        "area": "sqlite",
+        "description": "blocked_cache is a materialized view rebuilt inside transactions. Agents polling ready() between commits see stale results — tasks appear blocked when they're not.",
+        "files": ["extension/src/memory/core/engine.ts"],
+        "fix": "Add cache_version counter. Agents check version before trusting cache. Or switch to computed view (slower but always fresh)."
+      },
+      {
+        "id": "H4",
+        "title": "Agent sessions stuck in 'working' on early return",
+        "area": "orchestrator",
+        "description": "Some handler paths return early (e.g., artifact write failure) without completing the agent session. Session stays in 'working' state indefinitely.",
+        "files": ["extension/src/participant/handlers/planHandler.ts", "extension/src/participant/handlers/implementHandler.ts"],
+        "fix": "Ensure completeRun() is always in the finally block (partially fixed in W11, verify all paths)."
+      },
+      {
+        "id": "H5",
+        "title": "Artifact read returns silent null",
+        "area": "artifacts",
+        "description": "artifactManager.read() catches all errors and returns null. No distinction between missing file, corrupt JSON, and permission denied. Callers can't make informed decisions.",
+        "files": ["extension/src/artifacts/artifactManager.ts"],
+        "fix": "Return discriminated union: {status: 'ok', data} | {status: 'not_found'} | {status: 'invalid', errors} | {status: 'error', message}."
+      },
+      {
+        "id": "H6",
+        "title": "Config load silently falls back to defaults",
+        "area": "config",
+        "description": "workflowConfigLoader.ts catches config read errors silently. If WORKFLOW.json is malformed, user's settings are ignored without warning.",
+        "files": ["extension/src/config/workflowConfigLoader.ts"],
+        "fix": "Log warning with specific parse error. Show VS Code notification on malformed config."
+      }
+    ],
+    "medium": [
+      {
+        "id": "M1",
+        "title": "Sync file write can be interrupted",
+        "area": "memory",
+        "description": "issues.jsonl write uses temp file + rename (good), but PID-based temp name could collide. No recovery for orphaned .tmp files.",
+        "files": ["extension/src/memory/core/syncService.ts"]
+      },
+      {
+        "id": "M2",
+        "title": "Git output not defensively parsed",
+        "area": "session",
+        "description": "Git command stdout assumed to be exact branch name / SHA without trimming whitespace. Format can vary by git configuration.",
+        "files": ["extension/src/memory/core/sessionService.ts"]
+      },
+      {
+        "id": "M3",
+        "title": "Worktree path not validated for traversal",
+        "area": "session",
+        "description": "Input paths not checked to be within project directory. path.resolve normalizes but doesn't prevent traversal.",
+        "files": ["extension/src/memory/core/sessionService.ts"]
+      },
+      {
+        "id": "M4",
+        "title": "Tier 2 merge commit failure has no rollback",
+        "area": "worktree",
+        "description": "If git commit fails after auto-resolve stages files, repo is in undefined state. No git merge --abort in the except block.",
+        "files": ["extension/src/memory/core/sessionService.ts"]
+      },
+      {
+        "id": "M5",
+        "title": "Session cleanup marked 'cleaned' even on partial failure",
+        "area": "worktree",
+        "description": "Status marked 'cleaned' even if some worktrees failed to remove. Next cleanup thinks worktrees are gone but they exist.",
+        "files": ["extension/src/memory/core/sessionService.ts"]
+      },
+      {
+        "id": "M6",
+        "title": "Orchestrator sessions in non-terminal states never cleaned",
+        "area": "orchestrator",
+        "description": "SessionTracker.cleanup() only removes 'done' sessions >60min. Sessions in 'stalled'/'idle' states are never cleaned, causing unbounded Map growth.",
+        "files": ["extension/src/orchestrator/agentRunner.ts"]
+      },
+      {
+        "id": "M7",
+        "title": "JSON.stringify silent data loss on circular refs",
+        "area": "memory",
+        "description": "stringifyJson() helper catches stringify errors and returns '{}'. Callers don't know their data was lost.",
+        "files": ["extension/src/memory/core/repositories/shared.ts"]
+      }
+    ]
+  },
+  "relatedCode": [
+    "extension/src/memory/core/sessionService.ts",
+    "extension/src/memory/core/engine.ts",
+    "extension/src/memory/core/repositories/issuesRepository.ts",
+    "extension/src/memory/core/syncService.ts",
+    "extension/src/orchestrator/orchestratorService.ts",
+    "extension/src/orchestrator/agentRunner.ts",
+    "extension/src/tools/terminalTool.ts",
+    "extension/src/participant/utils/commands.ts",
+    "extension/src/participant/handlers/teamHandler.ts",
+    "extension/src/artifacts/artifactManager.ts",
+    "extension/src/config/workflowConfigLoader.ts",
+    "extension/src/types/index.ts"
+  ],
+  "timestamp": "2026-02-27T10:15:00Z"
+}

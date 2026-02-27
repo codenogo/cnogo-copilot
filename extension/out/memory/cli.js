@@ -24,7 +24,11 @@ const COMMANDS = [
     'stats',
     'stalled',
     'checkpoint',
+    'checkpoint-store',
+    'checkpoint-latest',
+    'resume-bootstrap',
     'add-dep',
+    'remove-dep',
     'graph',
     'cycles',
     'phase-get',
@@ -37,6 +41,19 @@ const COMMANDS = [
     'session-merge',
     'session-cleanup',
     'session-reconcile',
+    'run-start',
+    'run-active',
+    'run-list',
+    'run-get',
+    'run-snapshot',
+    'run-complete',
+    'agent-session-start',
+    'agent-session-update',
+    'agent-session-complete',
+    'agent-message-send',
+    'agent-message-list',
+    'agent-message-read',
+    'orchestrator-event',
 ];
 function isCommand(value) {
     return COMMANDS.includes(value);
@@ -115,7 +132,7 @@ function mapPositionalArgs(command, positionals, args) {
         && !args.id) {
         args.id = positionals[0];
     }
-    if (command === 'add-dep') {
+    if (command === 'add-dep' || command === 'remove-dep') {
         if (positionals[0] && !args.issueId)
             args.issueId = positionals[0];
         if (positionals[1] && !args.dependsOnId)
@@ -130,13 +147,28 @@ function mapPositionalArgs(command, positionals, args) {
         if (positionals[1] && !args.phase)
             args.phase = positionals[1];
     }
-    if (['session-status', 'session-merge', 'session-cleanup'].includes(command)
+    if (['session-status', 'session-merge', 'session-cleanup', 'session-reconcile', 'checkpoint-latest', 'resume-bootstrap'].includes(command)
         && positionals[0]
         && !args.runId) {
         args.runId = positionals[0];
     }
     if (command === 'session-setup' && positionals[0] && !args.feature) {
         args.feature = positionals[0];
+    }
+    if (['run-get', 'run-snapshot'].includes(command) && positionals[0] && !args.runId) {
+        args.runId = positionals[0];
+    }
+    if (command === 'run-complete' && positionals[0] && !args.runId) {
+        args.runId = positionals[0];
+    }
+    if (command === 'agent-session-update' && positionals[0] && !args.sessionId) {
+        args.sessionId = positionals[0];
+    }
+    if (command === 'agent-session-complete' && positionals[0] && !args.sessionId) {
+        args.sessionId = positionals[0];
+    }
+    if (command === 'agent-message-read' && positionals[0] && !args.id) {
+        args.id = positionals[0];
     }
 }
 async function main() {

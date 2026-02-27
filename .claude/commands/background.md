@@ -29,7 +29,7 @@ Run long, non-interactive tasks without blocking foreground work.
 
 3. If memory engine is initialized, track lifecycle:
 ```bash
-python3 scripts/workflow_memory.py create --title "<task>" --type background --labels background
+cnogo-memory create --title "<task>" --type background --labels background
 ```
 Claim on start; close on completion/cancel.
 

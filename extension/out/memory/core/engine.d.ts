@@ -1,4 +1,4 @@
-import { AddDependencyInput, CreateIssueInput, ExportInput, ImportInput, ListIssuesInput, MemoryIssueState, MemoryIssueStatus, MemoryIssueType, PhaseGetInput, PhaseSetInput, SessionCleanupInput, SessionMergeInput, SessionSetupInput, SessionStatusInput, StalledQueryInput, UpdateIssueInput } from './types.js';
+import { AddDependencyInput, RemoveDependencyInput, AgentMessageListInput, AgentMessageReadInput, AgentMessageSendInput, AgentMessageStatus, AgentSessionCompleteInput, AgentSessionStartInput, AgentSessionUpdateInput, CreateIssueInput, ExportInput, ImportInput, ListIssuesInput, OrchestratorEventInput, MemoryIssueState, MemoryIssueStatus, MemoryIssueType, OrchestratorEventLevel, RunCompleteInput, CheckpointQueryInput, CheckpointStoreInput, PhaseGetInput, PhaseSetInput, RunStartInput, ResumeBootstrapInput, SessionReconcileInput, SessionCleanupInput, SessionMergeInput, SessionSetupInput, SessionStatusInput, StalledQueryInput, UpdateIssueInput } from './types.js';
 interface IssueView {
     id: string;
     title: string;
@@ -31,6 +31,7 @@ interface SessionStatusView {
         runId: string;
         feature: string;
         baseBranch: string;
+        baseCommit: string;
         targetBranch: string;
         status: string;
         mergeOrder: string[];
@@ -60,6 +61,62 @@ interface SessionStatusView {
         createdAt: string;
     }>;
 }
+interface RunView {
+    id: string;
+    feature: string;
+    mode: 'solo' | 'team';
+    command: string;
+    status: 'active' | 'completed' | 'failed' | 'cancelled';
+    startedAt: string;
+    completedAt: string;
+    metadata: Record<string, unknown>;
+}
+interface AgentSessionView {
+    id: string;
+    runId: string;
+    agentName: string;
+    capability: string;
+    taskId: string;
+    parentAgent: string;
+    state: 'queued' | 'working' | 'stalled' | 'done' | 'failed' | 'cancelled';
+    turns: number;
+    startedAt: string;
+    lastActivityAt: string;
+    completedAt: string;
+    metadata: Record<string, unknown>;
+}
+interface OrchestratorEventView {
+    id: number;
+    runId: string;
+    sessionId: string;
+    agentName: string;
+    eventType: string;
+    level: OrchestratorEventLevel;
+    data: Record<string, unknown>;
+    createdAt: string;
+}
+interface AgentMessageView {
+    id: string;
+    runId: string;
+    fromAgent: string;
+    toAgent: string;
+    subject: string;
+    body: string;
+    status: AgentMessageStatus;
+    createdAt: string;
+    readAt: string;
+    metadata: Record<string, unknown>;
+}
+interface RecoveryCheckpointView {
+    id: number;
+    runId: string;
+    feature: string;
+    command: string;
+    step: string;
+    type: 'transition' | 'resume' | 'manual';
+    payload: Record<string, unknown>;
+    createdAt: string;
+}
 export declare class MemoryEngine {
     private readonly workspaceRoot;
     private readonly db;
@@ -70,8 +127,13 @@ export declare class MemoryEngine {
     private readonly blockedCacheRepo;
     private readonly phaseRepo;
     private readonly sessionRepo;
+    private readonly orchestratorRepo;
+    private readonly agentMessageRepo;
+    private readonly checkpointRepo;
     private readonly stateManager;
     private readonly dependencyEngine;
+    private readonly sessionService;
+    private readonly syncService;
     constructor(workspaceRoot: string);
     health(): Record<string, unknown>;
     dispose(): void;
@@ -100,7 +162,11 @@ export declare class MemoryEngine {
     stats(feature?: string): Record<string, number>;
     stalled(input?: StalledQueryInput): IssueView[];
     checkpoint(feature?: string): Record<string, unknown>;
+    checkpointStore(input: CheckpointStoreInput): RecoveryCheckpointView;
+    checkpointLatest(input?: CheckpointQueryInput): RecoveryCheckpointView | null;
+    resumeBootstrap(input?: ResumeBootstrapInput): Record<string, unknown>;
     addDependency(input: AddDependencyInput): Record<string, unknown>;
+    removeDependency(input: RemoveDependencyInput): Record<string, unknown>;
     graph(feature?: string): Record<string, unknown>;
     cycles(feature?: string): string[][];
     phaseGet(input: PhaseGetInput): Record<string, unknown>;
@@ -112,21 +178,45 @@ export declare class MemoryEngine {
     sessionStatus(input: SessionStatusInput): SessionStatusView;
     sessionMerge(input: SessionMergeInput): Record<string, unknown>;
     sessionCleanup(input: SessionCleanupInput): Record<string, unknown>;
-    sessionReconcile(): Record<string, unknown>;
+    sessionReconcile(input?: SessionReconcileInput): Record<string, unknown>;
+    runStart(input: RunStartInput): RunView;
+    runActive(feature?: string, mode?: 'solo' | 'team'): RunView | null;
+    runList(input?: {
+        feature?: string;
+        mode?: 'solo' | 'team';
+        status?: 'active' | 'completed' | 'failed' | 'cancelled';
+        limit?: number;
+    }): RunView[];
+    runGet(runId: string): RunView;
+    runComplete(input: RunCompleteInput): RunView;
+    agentSessionStart(input: AgentSessionStartInput): AgentSessionView;
+    agentSessionUpdate(input: AgentSessionUpdateInput): AgentSessionView;
+    agentSessionComplete(input: AgentSessionCompleteInput): AgentSessionView;
+    agentMessageSend(input: AgentMessageSendInput): AgentMessageView;
+    agentMessageList(input: AgentMessageListInput): AgentMessageView[];
+    agentMessageRead(input: AgentMessageReadInput): AgentMessageView;
+    orchestratorEvent(input: OrchestratorEventInput): OrchestratorEventView;
+    runSnapshot(runId: string): {
+        run: RunView;
+        sessions: AgentSessionView[];
+        events: OrchestratorEventView[];
+    };
     private toIssueView;
+    private toRunView;
+    private toAgentSessionView;
+    private toOrchestratorEventView;
+    private toAgentMessageView;
+    private toCheckpointView;
+    private reconcileMissingRunsFromCheckpoints;
+    private extractCheckpointTaskHints;
+    private checkpointIndicatesMerged;
+    private suggestResumeCommand;
+    private isWorkerActor;
+    private recordTransitionCheckpoint;
     private rebuildDerivedState;
     private graphSnapshot;
     private rebuildDependencyEngine;
     private generateIssueId;
-    private collectExportRows;
-    private upsertImportedRow;
-    private runGit;
-    private getGitConflictFiles;
-    private isGitRepository;
-    private listKnownWorktrees;
-    private prepareSessionWorktrees;
-    private toSessionStatusView;
-    private toSessionItem;
 }
 export declare function formatMemoryOutput(data: unknown, asJson: boolean): string;
 export declare function safeStringifyData(value: unknown): string;

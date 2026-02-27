@@ -1,11 +1,11 @@
 import * as vscode from 'vscode';
-import { ArtifactType } from '../types/index.js';
+import type { ArtifactType, ArtifactData } from '../types/index.js';
 interface ArtifactInput {
     action: 'read' | 'write' | 'validate' | 'list' | 'render';
     feature: string;
     type?: ArtifactType;
     planNumber?: number;
-    data?: Record<string, unknown>;
+    data?: ArtifactData;
 }
 export declare class ArtifactTool implements vscode.LanguageModelTool<ArtifactInput> {
     readonly name = "cnogo_artifact";

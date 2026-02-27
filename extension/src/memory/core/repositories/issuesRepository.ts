@@ -181,6 +181,29 @@ export class IssuesRepository {
     return this.findById(id)!;
   }
 
+  claimOpen(id: string, actor: string): MemoryIssueRow | null {
+    const ts = nowIso();
+    const result = this.db
+      .prepare(`
+        UPDATE issues
+           SET state = 'in_progress',
+               status = 'in_progress',
+               assignee = ?,
+               owner_actor = ?,
+               updated_at = ?
+         WHERE id = ?
+           AND status != 'closed'
+           AND state = 'open'
+      `)
+      .run(actor, actor, ts, id);
+
+    if (result.changes < 1) {
+      return null;
+    }
+
+    return this.findById(id)!;
+  }
+
   incrementChildCounter(parentId: string): number {
     const existing = this.db
       .prepare('SELECT next_child FROM child_counters WHERE parent_id = ?')

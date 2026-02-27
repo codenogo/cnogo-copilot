@@ -50,6 +50,12 @@ export class FollowUpProvider implements vscode.ChatFollowupProvider {
       case 'plan':
         followups.push({
           participant: 'meridian.workflow',
+          command: 'graph',
+          label: `Graph "${feature}"`,
+          prompt: `${feature} 01`,
+        });
+        followups.push({
+          participant: 'meridian.workflow',
           command: 'implement',
           label: `Implement "${feature}"`,
           prompt: `${feature} 01`,

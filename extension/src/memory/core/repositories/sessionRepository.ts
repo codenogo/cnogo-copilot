@@ -26,12 +26,13 @@ export class SessionRepository {
       this.db
         .prepare(`
           INSERT INTO worktree_sessions(
-            id, run_id, feature_slug, base_branch, target_branch,
+            id, run_id, feature_slug, base_branch, base_commit, target_branch,
             merge_order, status, created_at, updated_at
-          ) VALUES(?, ?, ?, ?, ?, ?, 'active', ?, ?)
+          ) VALUES(?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
           ON CONFLICT(run_id) DO UPDATE SET
             feature_slug = excluded.feature_slug,
             base_branch = excluded.base_branch,
+            base_commit = excluded.base_commit,
             target_branch = excluded.target_branch,
             merge_order = excluded.merge_order,
             status = 'active',
@@ -47,6 +48,7 @@ export class SessionRepository {
           input.runId,
           input.feature,
           input.baseBranch ?? 'HEAD',
+          input.baseCommit ?? '',
           input.targetBranch ?? 'HEAD',
           stringifyJson(mergeOrder),
           ts,
@@ -90,6 +92,19 @@ export class SessionRepository {
     return this.db
       .prepare("SELECT * FROM worktree_sessions WHERE status IN ('active', 'conflict') ORDER BY updated_at DESC")
       .all() as WorktreeSessionRow[];
+  }
+
+  getReconcileCandidates(input: { feature?: string } = {}): WorktreeSessionRow[] {
+    const conditions = ["status IN ('active', 'conflict', 'merged', 'cleaned')"];
+    const params: unknown[] = [];
+    if (input.feature?.trim()) {
+      conditions.push('feature_slug = ?');
+      params.push(input.feature.trim());
+    }
+
+    return this.db
+      .prepare(`SELECT * FROM worktree_sessions WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC`)
+      .all(...params) as WorktreeSessionRow[];
   }
 
   updateStatus(

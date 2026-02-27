@@ -55,7 +55,7 @@ Report final active branch before writing artifacts.
 ### Step 1: Phase Check (Warn, Do Not Block)
 
 ```bash
-python3 scripts/workflow_memory.py phase-get <feature-slug>
+cnogo-memory phase-get <feature-slug>
 ```
 
 Expected before `/discuss`: `discuss` (or `plan` when revisiting).
@@ -64,7 +64,7 @@ Expected before `/discuss`: `discuss` (or `plan` when revisiting).
 
 ```bash
 cat docs/planning/PROJECT.md
-python3 scripts/workflow_memory.py prime --limit 5
+cnogo-memory prime --limit 5
 rg -l "$ARGUMENTS" --type-add 'code:*.{java,ts,tsx,js,jsx,py,go}' -t code
 ```
 
@@ -120,8 +120,8 @@ Minimal contract shape:
 If memory is initialized, create feature epic and store ID in `CONTEXT.json`:
 
 ```bash
-python3 scripts/workflow_memory.py create "Feature: <feature-slug>" --type epic --feature <feature-slug> --json
-python3 scripts/workflow_memory.py phase-set <feature-slug> discuss
+cnogo-memory create "Feature: <feature-slug>" --type epic --feature <feature-slug> --json
+cnogo-memory phase-set <feature-slug> discuss
 ```
 
 ### Step 6: Validate

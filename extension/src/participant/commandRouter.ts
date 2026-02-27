@@ -5,6 +5,8 @@ import { HookManager } from '../hooks/hookManager.js';
 import { TokenBudgetManager } from '../budget/tokenBudgetManager.js';
 import { HandoffManager } from '../orchestrator/handoffManager.js';
 import { SessionTracker } from '../orchestrator/sessionTracker.js';
+import { OrchestratorService } from '../orchestrator/orchestratorService.js';
+import { AgentRunner } from '../orchestrator/agentRunner.js';
 import { ProgressDashboard } from '../dashboard/progressDashboard.js';
 import { ResponseStreamer } from './responseStreamer.js';
 import type { MemoryService } from '../memory/memoryService.js';
@@ -19,6 +21,7 @@ import {
   handleQuick,
   handleSpawn,
   handleStatus,
+  handleGraph,
   handleResume,
   handleSync,
   handleDebug,
@@ -34,6 +37,8 @@ export interface CommandHandlerDeps {
   budgetManager: TokenBudgetManager;
   handoffManager: HandoffManager;
   sessionTracker: SessionTracker;
+  orchestratorService: OrchestratorService;
+  agentRunner: AgentRunner;
   dashboard: ProgressDashboard;
   memoryService: MemoryService;
 }
@@ -81,6 +86,7 @@ export class CommandRouter {
     this.handlers.set('team', (a, s, c, t) => handleTeam(d, a, s, c, t));
     this.handlers.set('spawn', (a, s, c, t) => handleSpawn(d, a, s, c, t));
     this.handlers.set('status', (a, s, c, t) => handleStatus(d, a, s, c, t));
+    this.handlers.set('graph', (a, s, c, t) => handleGraph(d, a, s, c, t));
     this.handlers.set('resume', (a, s, c, t) => handleResume(d, a, s, c, t));
     this.handlers.set('sync', (a, s, c, t) => handleSync(d, a, s, c, t));
     this.handlers.set('debug', (a, s, c, t) => handleDebug(d, a, s, c, t));

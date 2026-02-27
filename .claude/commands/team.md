@@ -62,15 +62,15 @@ try:
   11. Monitor TaskList until all non-skipped implementer tasks complete.
       Respect blockers and retries; do not force-close failed tasks.
       Poll for stalls:
-      `python3 scripts/workflow_memory.py stalled --feature <feature> --json`
+      `cnogo-memory stalled --feature <feature> --json`
       For each stalled task:
       - derive next actor attempt: `impl-<run_id>-t<task_index>-aN`
       - run takeover:
-        `python3 scripts/workflow_memory.py takeover <task_id> --to <next-actor> --reason "stalled (>N min)" --actor leader --json`
+        `cnogo-memory takeover <task_id> --to <next-actor> --reason "stalled (>N min)" --actor leader --json`
       - spawn replacement implementer using `generate_implement_prompt(taskdesc, actor_name=<next-actor>)`
   12. Run leader reconciliation:
       python3 -c "from scripts.memory.reconcile_leader import reconcile; print(reconcile('<epic_id>'))"
-  13. Merge branches: `python3 scripts/workflow_memory.py session-merge --json`
+  13. Merge branches: `cnogo-memory session-merge --json`
       If conflict, run resolver agent (max 2 retries).
   14. Run planVerify commands.
   15. Run `/review` staged gate (spec-compliance first, then code-quality).
@@ -78,7 +78,7 @@ try:
   17. Write summary artifacts, commit, set phase `review`.
 finally:
   18. Cleanup (guaranteed teardown — MUST execute even if tasks fail):
-      python3 scripts/workflow_memory.py session-cleanup
+      cnogo-memory session-cleanup
       python3 scripts/workflow_validate.py --json --feature <feature>
   19. Dismiss team via TeamDelete. If TeamDelete fails, retry once then log and continue.
 ```

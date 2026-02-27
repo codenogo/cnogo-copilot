@@ -30,7 +30,7 @@ Rules:
 ### Step 1: Phase Check (Warn, Do Not Block)
 
 ```bash
-python3 scripts/workflow_memory.py phase-get <feature-slug>
+cnogo-memory phase-get <feature-slug>
 ```
 
 Expected: `plan` or `implement`.
@@ -48,8 +48,8 @@ If missing, stop and list available plans.
 If memory is enabled:
 
 ```bash
-python3 scripts/workflow_memory.py ready --feature <feature-slug>
-python3 scripts/workflow_memory.py phase-set <feature-slug> implement
+cnogo-memory ready --feature <feature-slug>
+cnogo-memory phase-set <feature-slug> implement
 ```
 
 ### Step 2c: Team Mode Routing
@@ -76,11 +76,11 @@ For each task in the TaskDescV2 list from Step 2d:
 1. skip if `task['skipped']` is true
 1b. announce task start, review Operating Principles (Think Before Coding, Simplicity First, Surgical Changes, Goal-Driven Execution)
 1c. if present, execute task `micro_steps` in order and respect task `tdd` contract (no time boxes)
-2. if `task['task_id']` present, run `python3 scripts/workflow_memory.py claim <task_id> --actor implementer`
+2. if `task['task_id']` present, run `cnogo-memory claim <task_id> --actor implementer`
 3. execute `task['action']`, editing only files in `task['file_scope']['paths']`
 4. run all `task['commands']['verify']` commands and inspect fresh output
 5. do not claim success before fresh evidence (avoid "should/probably/seems fixed" language)
-6. on success if task_id present: run `python3 scripts/workflow_memory.py report-done <task_id> --actor implementer`
+6. on success if task_id present: run `cnogo-memory report-done <task_id> --actor implementer`
    and include structured outputs evidence when workflow policy requires it
 7. on failure: inspect history, fix, retry (max 2 attempts before escalation)
 
@@ -92,8 +92,8 @@ If task files touch memory sync/import paths, apply `.claude/skills/memory-sync-
 Retry helper commands:
 
 ```bash
-python3 scripts/workflow_memory.py checkpoint --feature <feature-slug>
-python3 scripts/workflow_memory.py history <task_id>
+cnogo-memory checkpoint --feature <feature-slug>
+cnogo-memory history <task_id>
 ```
 
 ### Step 4: Run Plan Verification
@@ -102,7 +102,7 @@ Run `planVerify[]` commands from plan JSON.
 If passing and memory enabled:
 
 ```bash
-python3 scripts/workflow_memory.py phase-set <feature-slug> review
+cnogo-memory phase-set <feature-slug> review
 ```
 
 ### Step 5: Commit

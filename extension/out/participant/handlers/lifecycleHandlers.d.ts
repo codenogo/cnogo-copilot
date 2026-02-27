@@ -1,0 +1,11 @@
+import * as vscode from 'vscode';
+import type { ResponseStreamer } from '../responseStreamer.js';
+import type { CommandHandlerDeps } from '../commandRouter.js';
+export declare function handleQuick(deps: CommandHandlerDeps, args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;
+export declare function handleSpawn(deps: CommandHandlerDeps, args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, token: vscode.CancellationToken): Promise<void>;
+export declare function handleStatus(deps: CommandHandlerDeps, _args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;
+export declare function handleGraph(deps: CommandHandlerDeps, args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;
+export declare function handleResume(deps: CommandHandlerDeps, _args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;
+export declare function handleSync(deps: CommandHandlerDeps, _args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;
+export declare function handleDebug(deps: CommandHandlerDeps, args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;
+export declare function handleInit(deps: CommandHandlerDeps, _args: string, streamer: ResponseStreamer, _context: vscode.ChatContext, _token: vscode.CancellationToken): Promise<void>;

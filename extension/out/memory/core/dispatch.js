@@ -85,6 +85,60 @@ function normalizeIssuePhase(value) {
     const valid = ['discuss', 'plan', 'implement', 'review', 'ship'];
     return valid.includes(value) ? value : undefined;
 }
+function normalizeWorkflowPhase(value) {
+    if (!value)
+        return undefined;
+    const valid = ['discuss', 'plan', 'implement', 'verify', 'review', 'ship'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeDependencyType(value) {
+    if (!value)
+        return undefined;
+    const valid = ['blocks', 'parent-child', 'related', 'discovered-from'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeRunMode(value) {
+    if (!value)
+        return undefined;
+    const valid = ['solo', 'team'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeRunStatus(value) {
+    if (!value)
+        return undefined;
+    const valid = ['completed', 'failed', 'cancelled'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeRunStatusFilter(value) {
+    if (!value)
+        return undefined;
+    const valid = ['active', 'completed', 'failed', 'cancelled'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeAgentSessionState(value) {
+    if (!value)
+        return undefined;
+    const valid = ['queued', 'working', 'stalled', 'done', 'failed', 'cancelled'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeAgentSessionCompleteState(value) {
+    if (!value)
+        return undefined;
+    const valid = ['done', 'failed', 'cancelled'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeAgentMessageStatus(value) {
+    if (!value)
+        return undefined;
+    const valid = ['queued', 'delivered', 'read'];
+    return valid.includes(value) ? value : undefined;
+}
+function normalizeOrchestratorEventLevel(value) {
+    if (!value)
+        return undefined;
+    const valid = ['debug', 'info', 'warn', 'error'];
+    return valid.includes(value) ? value : undefined;
+}
 function parseTasksArg(raw) {
     if (typeof raw === 'string') {
         try {
@@ -250,6 +304,37 @@ async function dispatchMemoryCommand(engine, input) {
             case 'checkpoint':
                 data = engine.checkpoint(getString(args, 'feature', 'featureSlug'));
                 break;
+            case 'checkpoint-store': {
+                const step = getString(args, 'step');
+                if (!step)
+                    throw new Error('step is required');
+                const type = getString(args, 'type');
+                if (type && !['transition', 'resume', 'manual'].includes(type)) {
+                    throw new Error('type must be transition, resume, or manual');
+                }
+                data = engine.checkpointStore({
+                    runId: getString(args, 'runId', 'run_id'),
+                    feature: getString(args, 'feature', 'featureSlug'),
+                    command: getString(args, 'command'),
+                    step,
+                    type: type,
+                    payload: (args.payload && typeof args.payload === 'object' ? args.payload : undefined),
+                });
+                break;
+            }
+            case 'checkpoint-latest':
+                data = engine.checkpointLatest({
+                    runId: getString(args, 'runId', 'run_id'),
+                    feature: getString(args, 'feature', 'featureSlug'),
+                });
+                break;
+            case 'resume-bootstrap':
+                data = engine.resumeBootstrap({
+                    runId: getString(args, 'runId', 'run_id'),
+                    feature: getString(args, 'feature', 'featureSlug'),
+                    limit: getNumber(args, 'limit'),
+                });
+                break;
             case 'add-dep': {
                 const issueId = getString(args, 'issueId', 'id');
                 const dependsOnId = getString(args, 'dependsOnId', 'dependsOn', 'to');
@@ -258,7 +343,18 @@ async function dispatchMemoryCommand(engine, input) {
                 data = engine.addDependency({
                     issueId,
                     dependsOnId,
-                    depType: getString(args, 'depType', 'type') ?? 'blocks',
+                    depType: normalizeDependencyType(getString(args, 'depType', 'type')) ?? 'blocks',
+                });
+                break;
+            }
+            case 'remove-dep': {
+                const issueId = getString(args, 'issueId', 'id');
+                const dependsOnId = getString(args, 'dependsOnId', 'dependsOn', 'to');
+                if (!issueId || !dependsOnId)
+                    throw new Error('issueId and dependsOnId are required');
+                data = engine.removeDependency({
+                    issueId,
+                    dependsOnId,
                 });
                 break;
             }
@@ -277,12 +373,12 @@ async function dispatchMemoryCommand(engine, input) {
             }
             case 'phase-set': {
                 const feature = getString(args, 'feature', 'featureSlug');
-                const phase = getString(args, 'phase');
+                const phase = normalizeWorkflowPhase(getString(args, 'phase'));
                 if (!feature || !phase)
                     throw new Error('feature and phase are required');
                 data = engine.phaseSet({
                     feature,
-                    phase: phase,
+                    phase,
                 });
                 break;
             }
@@ -334,8 +430,150 @@ async function dispatchMemoryCommand(engine, input) {
                 break;
             }
             case 'session-reconcile':
-                data = engine.sessionReconcile();
+                data = engine.sessionReconcile({
+                    runId: getString(args, 'runId', 'run_id'),
+                    feature: getString(args, 'feature', 'featureSlug'),
+                });
                 break;
+            case 'run-start':
+                data = engine.runStart({
+                    runId: getString(args, 'runId', 'run_id', 'id'),
+                    feature: getString(args, 'feature', 'featureSlug'),
+                    mode: normalizeRunMode(getString(args, 'mode')) ?? 'team',
+                    command: getString(args, 'command'),
+                    metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined),
+                });
+                break;
+            case 'run-active':
+                data = engine.runActive(getString(args, 'feature', 'featureSlug'), normalizeRunMode(getString(args, 'mode')));
+                break;
+            case 'run-list':
+                data = engine.runList({
+                    feature: getString(args, 'feature', 'featureSlug'),
+                    mode: normalizeRunMode(getString(args, 'mode')),
+                    status: normalizeRunStatusFilter(getString(args, 'status')),
+                    limit: getNumber(args, 'limit'),
+                });
+                break;
+            case 'run-get': {
+                const runId = getString(args, 'runId', 'run_id', 'id');
+                if (!runId)
+                    throw new Error('runId is required');
+                data = engine.runGet(runId);
+                break;
+            }
+            case 'run-snapshot': {
+                const runId = getString(args, 'runId', 'run_id', 'id');
+                if (!runId)
+                    throw new Error('runId is required');
+                data = engine.runSnapshot(runId);
+                break;
+            }
+            case 'run-complete': {
+                const runId = getString(args, 'runId', 'run_id', 'id');
+                if (!runId)
+                    throw new Error('runId is required');
+                data = engine.runComplete({
+                    runId,
+                    status: normalizeRunStatus(getString(args, 'status')) ?? 'completed',
+                    metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined),
+                });
+                break;
+            }
+            case 'agent-session-start': {
+                const runId = getString(args, 'runId', 'run_id');
+                const agentName = getString(args, 'agentName', 'agent', 'name');
+                if (!runId || !agentName)
+                    throw new Error('runId and agentName are required');
+                data = engine.agentSessionStart({
+                    runId,
+                    agentName,
+                    capability: getString(args, 'capability'),
+                    taskId: getString(args, 'taskId', 'task_id'),
+                    parentAgent: getString(args, 'parentAgent', 'parent_agent'),
+                    state: normalizeAgentSessionState(getString(args, 'state')) ?? 'queued',
+                    turns: getNumber(args, 'turns'),
+                    metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined),
+                });
+                break;
+            }
+            case 'agent-session-update': {
+                const sessionId = getString(args, 'sessionId', 'session_id', 'id');
+                if (!sessionId)
+                    throw new Error('sessionId is required');
+                data = engine.agentSessionUpdate({
+                    sessionId,
+                    state: normalizeAgentSessionState(getString(args, 'state')),
+                    turnsDelta: getNumber(args, 'turnsDelta', 'turns_delta'),
+                    metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined),
+                    completedAt: getString(args, 'completedAt', 'completed_at'),
+                });
+                break;
+            }
+            case 'agent-session-complete': {
+                const sessionId = getString(args, 'sessionId', 'session_id', 'id');
+                if (!sessionId)
+                    throw new Error('sessionId is required');
+                data = engine.agentSessionComplete({
+                    sessionId,
+                    state: normalizeAgentSessionCompleteState(getString(args, 'state')),
+                    metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined),
+                });
+                break;
+            }
+            case 'agent-message-send': {
+                const runId = getString(args, 'runId', 'run_id');
+                const fromAgent = getString(args, 'fromAgent', 'from_agent', 'from');
+                const toAgent = getString(args, 'toAgent', 'to_agent', 'to');
+                if (!runId || !fromAgent || !toAgent) {
+                    throw new Error('runId, fromAgent, and toAgent are required');
+                }
+                data = engine.agentMessageSend({
+                    runId,
+                    fromAgent,
+                    toAgent,
+                    subject: getString(args, 'subject'),
+                    body: getString(args, 'body'),
+                    status: normalizeAgentMessageStatus(getString(args, 'status')),
+                    metadata: (args.metadata && typeof args.metadata === 'object' ? args.metadata : undefined),
+                });
+                break;
+            }
+            case 'agent-message-list': {
+                const runId = getString(args, 'runId', 'run_id');
+                if (!runId)
+                    throw new Error('runId is required');
+                data = engine.agentMessageList({
+                    runId,
+                    fromAgent: getString(args, 'fromAgent', 'from_agent', 'from'),
+                    toAgent: getString(args, 'toAgent', 'to_agent', 'to'),
+                    status: normalizeAgentMessageStatus(getString(args, 'status')),
+                    limit: getNumber(args, 'limit'),
+                });
+                break;
+            }
+            case 'agent-message-read': {
+                const id = getString(args, 'id', 'messageId', 'message_id');
+                if (!id)
+                    throw new Error('id is required');
+                data = engine.agentMessageRead({ id });
+                break;
+            }
+            case 'orchestrator-event': {
+                const runId = getString(args, 'runId', 'run_id');
+                const eventType = getString(args, 'eventType', 'event_type', 'type');
+                if (!runId || !eventType)
+                    throw new Error('runId and eventType are required');
+                data = engine.orchestratorEvent({
+                    runId,
+                    eventType,
+                    level: normalizeOrchestratorEventLevel(getString(args, 'level')) ?? 'info',
+                    sessionId: getString(args, 'sessionId', 'session_id'),
+                    agentName: getString(args, 'agentName', 'agent_name', 'agent'),
+                    data: (args.data && typeof args.data === 'object' ? args.data : undefined),
+                });
+                break;
+            }
             default:
                 throw new Error(`Unknown command: ${input.command}`);
         }

@@ -12,7 +12,7 @@ Review current changes for correctness, safety, and ship readiness.
 If memory is enabled and feature slug is known:
 
 ```bash
-python3 scripts/workflow_memory.py phase-get <feature-slug>
+cnogo-memory phase-get <feature-slug>
 ```
 
 Expected before `/review`: `implement` or `review`.
@@ -108,7 +108,7 @@ Score 7 axes (0-2 each) per `.claude/skills/performance-review.md` rubric:
 If accepted (`pass` or approved `warn`) and memory is enabled:
 
 ```bash
-python3 scripts/workflow_memory.py phase-set <feature-slug> ship
+cnogo-memory phase-set <feature-slug> ship
 ```
 
 ## Output

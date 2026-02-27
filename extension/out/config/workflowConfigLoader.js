@@ -113,6 +113,7 @@ class WorkflowConfigLoader {
                 outputCompaction: { enabled: true, maxLines: 120, failTailLines: 80, passLines: 30, dedupe: true },
                 outputRecovery: { enabled: true, mode: 'failures' },
                 tokenTelemetry: { enabled: true },
+                bootstrapContext: { enabled: true, rootClaudeWordMax: 500, workflowClaudeWordMax: 450, commandSetWordMax: 7000 },
                 tokenBudgets: {
                     enabled: true,
                     commandWordMax: 400,
@@ -175,12 +176,19 @@ class WorkflowConfigLoader {
             for (const [key, value] of Object.entries(source)) {
                 if (value === undefined || value === null)
                     continue;
-                if (typeof value === 'object' && !Array.isArray(value) && typeof result[key] === 'object' && !Array.isArray(result[key])) {
-                    result[key] = this.merge(result[key], value);
+                const existing = result[key];
+                if (typeof value === 'object' && !Array.isArray(value) && typeof existing === 'object' && !Array.isArray(existing) && existing !== null) {
+                    result[key] = this.merge(existing, value);
                 }
                 else {
                     result[key] = value;
                 }
+            }
+        }
+        const required = ['version', 'repoShape', 'performance', 'enforcement', 'agentTeams', 'review'];
+        for (const key of required) {
+            if (result[key] === undefined) {
+                throw new Error(`WorkflowConfig merge result is missing required field: ${key}`);
             }
         }
         return result;

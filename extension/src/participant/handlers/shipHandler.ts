@@ -23,6 +23,25 @@ export async function handleShip(
   const syncResult = await memory(deps, 'sync', {});
   await memory(deps, 'phase-set', { feature, phase: 'ship' });
 
+  const activeRun = await deps.orchestratorService.getActiveRun(feature);
+  if (activeRun) {
+    try {
+      await deps.orchestratorService.logEvent({
+        runId: activeRun.id,
+        eventType: 'ship_completed',
+        agentName: 'meridian-orchestrator',
+        data: { feature },
+      });
+      await deps.orchestratorService.completeRun({
+        runId: activeRun.id,
+        status: 'completed',
+        metadata: { closedBy: 'ship' },
+      });
+    } catch {
+      // Best-effort run finalization; shipping flow continues.
+    }
+  }
+
   const context = await deps.artifactManager.read<ContextArtifact>(feature, 'CONTEXT');
   if (context) {
     await deps.artifactManager.write(feature, 'CONTEXT', {

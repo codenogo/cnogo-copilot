@@ -102,7 +102,24 @@ describe('E2E: Artifact file operations', () => {
       feature,
       planNumber: 1,
       generatedAt: new Date().toISOString(),
-      tasks: [{ id: 'cn-001', title: 'Implement login endpoint', type: 'task' }],
+      memoryEpicId: 'cn-test1',
+      memoryPlanId: 'cn-test1.1',
+      tasks: [
+        {
+          name: 'Implement login endpoint',
+          action: 'Create endpoint',
+          files: ['src/auth.ts'],
+          verify: ['npm test --silent'],
+          blockedBy: [],
+          tdd: {
+            required: true,
+            failingVerify: ['npm test --silent'],
+            passingVerify: ['npm test --silent'],
+            reason: 'regression coverage',
+          },
+          memoryId: 'cn-test1.1.1',
+        },
+      ],
     };
 
     writeArtifact(filePath, artifact);

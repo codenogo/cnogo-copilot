@@ -21,7 +21,7 @@
           {
             "type": "command",
             "timeout": 3000,
-            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/workflow_hooks.js\" ]; then node \"$ROOT/scripts/workflow_hooks.js\" pre_bash; else exit 0; fi"
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/workflow_hooks.py\" ]; then python3 \"$ROOT/scripts/workflow_hooks.py\" pre_bash; elif [ -f \"$ROOT/scripts/workflow_hooks.js\" ]; then node \"$ROOT/scripts/workflow_hooks.js\" pre_bash; else exit 0; fi"
           }
         ]
       },
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/hook-subagent-stop.js\" ]; then node \"$ROOT/scripts/hook-subagent-stop.js\"; else exit 0; fi"
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/hook-subagent-stop.py\" ]; then python3 \"$ROOT/scripts/hook-subagent-stop.py\"; elif [ -f \"$ROOT/scripts/hook-subagent-stop.js\" ]; then node \"$ROOT/scripts/hook-subagent-stop.js\"; else exit 0; fi"
           }
         ]
       }
@@ -51,7 +51,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/hook-pre-compact.js\" ]; then node \"$ROOT/scripts/hook-pre-compact.js\"; else exit 0; fi"
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/hook-pre-compact.py\" ]; then python3 \"$ROOT/scripts/hook-pre-compact.py\"; elif [ -f \"$ROOT/scripts/hook-pre-compact.js\" ]; then node \"$ROOT/scripts/hook-pre-compact.js\"; else exit 0; fi"
           }
         ]
       }
@@ -62,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/workflow_hooks.js\" ]; then node \"$ROOT/scripts/workflow_hooks.js\" post_edit; else exit 0; fi"
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); if [ -f \"$ROOT/scripts/workflow_hooks.py\" ]; then python3 \"$ROOT/scripts/workflow_hooks.py\" post_edit; elif [ -f \"$ROOT/scripts/workflow_hooks.js\" ]; then node \"$ROOT/scripts/workflow_hooks.js\" post_edit; else exit 0; fi"
           }
         ]
       },

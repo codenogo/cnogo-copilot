@@ -35,8 +35,8 @@ Close features cleanly across git, artifacts, and memory state.
 ## Commands
 
 ```bash
-python3 scripts/workflow_memory.py phase-get <feature>
-python3 scripts/workflow_memory.py sync
+cnogo-memory phase-get <feature>
+cnogo-memory sync
 python3 scripts/workflow_validate.py --json
 ```
 

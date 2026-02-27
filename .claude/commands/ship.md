@@ -7,7 +7,7 @@ Commit, push, and open a PR after review passes.
 
 1. Optional phase warning (memory-enabled repos):
 ```bash
-python3 scripts/workflow_memory.py phase-get <feature-slug>
+cnogo-memory phase-get <feature-slug>
 ```
 Warn if not in `ship` phase; continue only with confirmation.
 
@@ -41,7 +41,7 @@ PR body should include summary, key changes, testing evidence, and planning arti
 
 6. Memory sync (if enabled):
 ```bash
-python3 scripts/workflow_memory.py sync
+cnogo-memory sync
 ```
 If feature IDs are known, close shipped issues and set phase accordingly.
 

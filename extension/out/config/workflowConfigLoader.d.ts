@@ -1,3 +1,4 @@
+import type { WorkflowConfig } from '../types/index.js';
 /**
  * Loads and merges workflow configuration from WORKFLOW.json (project policy)
  * and VS Code settings.json (user preferences). VS Code settings take precedence.
@@ -7,11 +8,11 @@ export declare class WorkflowConfigLoader {
     /**
      * Load configuration from WORKFLOW.json in the workspace.
      */
-    load(): Promise<Record<string, any>>;
+    load(): Promise<WorkflowConfig>;
     /**
      * Get the current config (cached). Call load() first.
      */
-    getConfig(): Record<string, any>;
+    getConfig(): WorkflowConfig;
     /**
      * Get VS Code setting overrides.
      */

@@ -7,6 +7,9 @@ export declare class SessionRepository {
     getByRunId(runId: string): WorktreeSessionRow | undefined;
     getItems(sessionId: string): WorktreeItemRow[];
     getActiveSessions(): WorktreeSessionRow[];
+    getReconcileCandidates(input?: {
+        feature?: string;
+    }): WorktreeSessionRow[];
     updateStatus(sessionId: string, status: WorktreeSessionStatus, options?: {
         mergedIndex?: number;
         conflictIndex?: number;

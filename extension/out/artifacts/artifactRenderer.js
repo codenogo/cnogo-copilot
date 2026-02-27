@@ -43,6 +43,7 @@ class ArtifactRenderer {
             '',
             `**Generated:** ${plan.generatedAt}`,
             `**Epic:** ${plan.memoryEpicId}`,
+            `**Plan:** ${plan.memoryPlanId}`,
             `**Tasks:** ${plan.tasks.length}`,
         ];
         for (let i = 0; i < plan.tasks.length; i++) {

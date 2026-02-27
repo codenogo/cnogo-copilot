@@ -51,6 +51,7 @@ export interface IssueEvent {
     createdAt: string;
 }
 export type ArtifactType = 'CONTEXT' | 'PLAN' | 'SUMMARY' | 'REVIEW' | 'VERIFY';
+export type ArtifactData = ContextArtifact | PlanArtifact | SummaryArtifact | ReviewArtifact | VerifyArtifact;
 export interface ContextArtifact {
     schemaVersion: number;
     feature: string;
@@ -74,6 +75,7 @@ export interface PlanArtifact {
     planNumber: number;
     generatedAt: string;
     memoryEpicId: string;
+    memoryPlanId: string;
     tasks: PlanTask[];
 }
 export interface PlanTask {
@@ -167,47 +169,73 @@ export interface TaskDescV2 {
     skipped: boolean;
     autoExpandedPaths: string[];
 }
+export type DeepPartial<T> = {
+    [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
+};
 export interface WorkflowConfig {
     version: number;
     repoShape: string;
     performance: PerformanceConfig;
-    research: {
-        mode: string;
-        minSources: number;
-    };
+    research: ResearchConfig;
     enforcement: EnforcementConfig;
     freshness: FreshnessConfig;
     invariants: InvariantsConfig;
-    cascadePatterns: CascadePattern[];
+    entropy?: EntropyConfig;
+    packages?: PackageConfig[];
+    cascadePatterns?: CascadePattern[];
     agentTeams: AgentTeamsConfig;
-    tokenBudgets: TokenBudgets;
+    review: ReviewConfig;
+    maxTasksPerPlan: number;
+}
+export interface ResearchConfig {
+    mode: string;
+    minSources: number;
+}
+export interface ReviewConfig {
+    minScore: number;
 }
 export interface PerformanceConfig {
     postEditFormat: string;
-    outputCompaction: {
-        enabled: boolean;
-        maxLines: number;
-        failTailLines: number;
-        passLines: number;
-        dedupe: boolean;
-    };
-    outputRecovery: {
-        enabled: boolean;
-        mode: string;
-        minChars: number;
-        maxFiles: number;
-        maxFileSize: number;
-        directory: string;
-    };
-    tokenTelemetry: {
-        enabled: boolean;
-    };
-    bootstrapContext: {
-        enabled: boolean;
-        rootClaudeWordMax: number;
-        workflowClaudeWordMax: number;
-        commandSetWordMax: number;
-    };
+    postEditFormatScope?: string;
+    changedFilesFallback?: string;
+    checkScope?: string;
+    commandTimeoutSec?: number;
+    outputCompaction: OutputCompactionConfig;
+    outputRecovery: OutputRecoveryConfig;
+    tokenTelemetry: TokenTelemetryConfig;
+    bootstrapContext: BootstrapContextConfig;
+    hookOptimization?: HookOptimizationConfig;
+    tokenBudgets: TokenBudgets;
+}
+export interface OutputCompactionConfig {
+    enabled: boolean;
+    maxLines: number;
+    failTailLines: number;
+    passLines: number;
+    dedupe: boolean;
+}
+export interface OutputRecoveryConfig {
+    enabled: boolean;
+    mode: string;
+    minChars?: number;
+    maxFiles?: number;
+    maxFileSize?: number;
+    directory?: string;
+}
+export interface TokenTelemetryConfig {
+    enabled: boolean;
+}
+export interface BootstrapContextConfig {
+    enabled: boolean;
+    rootClaudeWordMax: number;
+    workflowClaudeWordMax: number;
+    commandSetWordMax: number;
+}
+export interface HookOptimizationConfig {
+    enabled: boolean;
+    logFile: string;
+    mode: string;
+    showSuggestions: boolean;
 }
 export interface EnforcementConfig {
     monorepoVerifyScope: EnforcementLevel;
@@ -230,14 +258,26 @@ export interface InvariantsConfig {
     maxFileLinesExceptions: string[];
     maxLineLength: number;
     todoRequiresTicket: boolean;
-    pythonBareExcept: EnforcementLevel;
-    forbiddenImportPatterns: ForbiddenPattern[];
+    pythonBareExcept?: EnforcementLevel;
+    forbiddenImportPatterns?: ForbiddenPattern[];
 }
 export interface ForbiddenPattern {
     pattern: string;
     mode: string;
     severity: EnforcementLevel;
     message: string;
+}
+export interface EntropyConfig {
+    enabled: boolean;
+    mode: string;
+    maxFilesPerTask: number;
+    maxTasksPerRun: number;
+}
+export interface PackageConfig {
+    name: string;
+    kind: string;
+    path: string;
+    commands: Record<string, string>;
 }
 export interface CascadePattern {
     glob: string;
@@ -248,19 +288,20 @@ export interface AgentTeamsConfig {
     delegateMode: boolean;
     staleIndicatorMinutes: number;
     maxTakeoversPerTask: number;
-    worktreeMode: string;
+    worktreeMode?: string;
+    maxParallelWorkers?: number;
     defaultCompositions: Record<string, string[]>;
 }
 export interface TokenBudgets {
     enabled: boolean;
     commandWordMax: number;
-    commandsTotalWordMax: number;
+    commandsTotalWordMax?: number;
     contextWordMax: number;
     planWordMax: number;
     summaryWordMax: number;
     reviewWordMax: number;
-    researchWordMax: number;
-    brainstormWordMax: number;
+    researchWordMax?: number;
+    brainstormWordMax?: number;
 }
 export type SlashCommand = 'discuss' | 'plan' | 'implement' | 'verify' | 'review' | 'ship' | 'quick' | 'team' | 'spawn' | 'status' | 'debug' | 'init' | 'research' | 'doctor';
 export interface CommandContext {
@@ -347,6 +388,19 @@ export interface MemoryToolResult {
     ok: boolean;
     data?: unknown;
     error?: string;
+}
+export interface MemoryIssueView {
+    id?: string;
+    title?: string;
+    status?: string;
+    type?: string;
+    feature?: string;
+    assignee?: string;
+    state?: string;
+    deps?: Array<{
+        depType?: string;
+        dependsOnId?: string;
+    }>;
 }
 export interface WorkflowResource {
     uri: string;

@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS worktree_sessions (
   run_id TEXT NOT NULL UNIQUE,
   feature_slug TEXT NOT NULL,
   base_branch TEXT NOT NULL,
+  base_commit TEXT NOT NULL DEFAULT '',
   target_branch TEXT NOT NULL,
   merge_order TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'active'
@@ -136,14 +137,104 @@ CREATE TABLE IF NOT EXISTS worktree_events (
   FOREIGN KEY (session_id) REFERENCES worktree_sessions(id)
 );
 
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  feature_slug TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT 'team'
+    CHECK(mode IN ('solo', 'team')),
+  command TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active'
+    CHECK(status IN ('active', 'completed', 'failed', 'cancelled')),
+  started_at TEXT NOT NULL,
+  completed_at TEXT NOT NULL DEFAULT '',
+  metadata TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  capability TEXT NOT NULL DEFAULT '',
+  task_id TEXT NOT NULL DEFAULT '',
+  parent_agent TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'queued'
+    CHECK(state IN ('queued', 'working', 'stalled', 'done', 'failed', 'cancelled')),
+  turns INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  last_activity_at TEXT NOT NULL,
+  completed_at TEXT NOT NULL DEFAULT '',
+  metadata TEXT NOT NULL DEFAULT '{}',
+  FOREIGN KEY (run_id) REFERENCES runs(id)
+);
+
+CREATE TABLE IF NOT EXISTS orchestrator_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  session_id TEXT NOT NULL DEFAULT '',
+  agent_name TEXT NOT NULL DEFAULT '',
+  event_type TEXT NOT NULL,
+  level TEXT NOT NULL DEFAULT 'info'
+    CHECK(level IN ('debug', 'info', 'warn', 'error')),
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (run_id) REFERENCES runs(id)
+);
+
+CREATE TABLE IF NOT EXISTS agent_messages (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  from_agent TEXT NOT NULL,
+  to_agent TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued'
+    CHECK(status IN ('queued', 'delivered', 'read')),
+  created_at TEXT NOT NULL,
+  read_at TEXT NOT NULL DEFAULT '',
+  metadata TEXT NOT NULL DEFAULT '{}',
+  FOREIGN KEY (run_id) REFERENCES runs(id)
+);
+
+CREATE TABLE IF NOT EXISTS run_checkpoints (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL DEFAULT '',
+  feature_slug TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL DEFAULT '',
+  step TEXT NOT NULL,
+  checkpoint_type TEXT NOT NULL DEFAULT 'transition'
+    CHECK(checkpoint_type IN ('transition', 'resume', 'manual')),
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_feature_phases_phase ON feature_phases(phase);
 CREATE INDEX IF NOT EXISTS idx_worktree_items_session ON worktree_items(session_id);
 CREATE INDEX IF NOT EXISTS idx_worktree_items_status ON worktree_items(status);
 CREATE INDEX IF NOT EXISTS idx_worktree_events_session ON worktree_events(session_id);
+CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+CREATE INDEX IF NOT EXISTS idx_runs_feature ON runs(feature_slug);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_run ON agent_sessions(run_id);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_state ON agent_sessions(state);
+CREATE INDEX IF NOT EXISTS idx_orchestrator_events_run ON orchestrator_events(run_id);
+CREATE INDEX IF NOT EXISTS idx_orchestrator_events_level ON orchestrator_events(level);
+CREATE INDEX IF NOT EXISTS idx_agent_messages_run ON agent_messages(run_id);
+CREATE INDEX IF NOT EXISTS idx_agent_messages_to ON agent_messages(to_agent, status);
+CREATE INDEX IF NOT EXISTS idx_run_checkpoints_run ON run_checkpoints(run_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_run_checkpoints_feature ON run_checkpoints(feature_slug, id DESC);
 `;
+function columnExists(db, table, column) {
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all();
+    return rows.some((row) => row.name === column);
+}
+function ensureColumn(db, table, column, definition) {
+    if (columnExists(db, table, column))
+        return;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
 function applySchema(db) {
     db.exec(CORE_TABLES_SQL);
     db.exec(ADDITIVE_TABLES_SQL);
-    db.prepare(`INSERT OR REPLACE INTO schema_info(key, value) VALUES('version', '3')`).run();
+    ensureColumn(db, 'worktree_sessions', 'base_commit', "TEXT NOT NULL DEFAULT ''");
+    db.prepare(`INSERT OR REPLACE INTO schema_info(key, value) VALUES('version', '6')`).run();
 }
 //# sourceMappingURL=schema.js.map

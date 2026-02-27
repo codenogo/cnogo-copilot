@@ -10,6 +10,8 @@ import { TokenBudgetManager } from './budget/tokenBudgetManager.js';
 import { ProgressDashboard } from './dashboard/progressDashboard.js';
 import { WorkflowConfigLoader } from './config/workflowConfigLoader.js';
 import { TypeScriptMemoryService } from './memory/memoryService.js';
+import { OrchestratorService } from './orchestrator/orchestratorService.js';
+import { AgentRunner } from './orchestrator/agentRunner.js';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   console.log('cnogo-copilot activating...');
@@ -30,6 +32,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const dashboard = new ProgressDashboard(context, stateMachine);
   const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const memoryService = new TypeScriptMemoryService(workspaceRoot);
+  const orchestratorService = new OrchestratorService(memoryService);
+  const agentRunner = new AgentRunner(workspaceRoot, handoffManager);
 
   context.subscriptions.push({ dispose: () => memoryService.dispose() });
 
@@ -46,6 +50,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     budgetManager,
     handoffManager,
     sessionTracker,
+    orchestratorService,
+    agentRunner,
     dashboard,
     memoryService,
   );

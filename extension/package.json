@@ -61,6 +61,10 @@
             "description": "Show workflow status"
           },
           {
+            "name": "graph",
+            "description": "Show plan dependency graph"
+          },
+          {
             "name": "resume",
             "description": "Resume workflow from memory/session state"
           },

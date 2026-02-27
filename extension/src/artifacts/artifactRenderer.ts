@@ -48,6 +48,7 @@ export class ArtifactRenderer {
       '',
       `**Generated:** ${plan.generatedAt}`,
       `**Epic:** ${plan.memoryEpicId}`,
+      `**Plan:** ${plan.memoryPlanId}`,
       `**Tasks:** ${plan.tasks.length}`,
     ];
 

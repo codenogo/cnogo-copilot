@@ -31,7 +31,7 @@ Rules:
 ### Step 1: Phase Check (Warn, Do Not Block)
 
 ```bash
-python3 scripts/workflow_memory.py phase-get $ARGUMENTS
+cnogo-memory phase-get $ARGUMENTS
 ```
 
 Expected before `/plan`: `discuss` or `plan`.
@@ -40,7 +40,7 @@ Expected before `/plan`: `discuss` or `plan`.
 
 ```bash
 cat docs/planning/work/features/$ARGUMENTS/CONTEXT.json
-python3 scripts/workflow_memory.py prime --limit 5
+cnogo-memory prime --limit 5
 ```
 
 ### Step 3: Partition Work
@@ -122,13 +122,13 @@ Then make any small human-readable edits needed (rationale/notes), while keeping
 If memory is initialized, set feature phase and optionally create tracking issues:
 
 ```bash
-python3 scripts/workflow_memory.py phase-set $ARGUMENTS plan
+cnogo-memory phase-set $ARGUMENTS plan
 ```
 
 Optional task issue creation example:
 
 ```bash
-python3 scripts/workflow_memory.py create "Task title" --type task --feature $ARGUMENTS --plan NN
+cnogo-memory create "Task title" --type task --feature $ARGUMENTS --plan NN
 ```
 
 ### Step 7: Validate

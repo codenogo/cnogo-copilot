@@ -47,6 +47,8 @@ const tokenBudgetManager_js_1 = require("./budget/tokenBudgetManager.js");
 const progressDashboard_js_1 = require("./dashboard/progressDashboard.js");
 const workflowConfigLoader_js_1 = require("./config/workflowConfigLoader.js");
 const memoryService_js_1 = require("./memory/memoryService.js");
+const orchestratorService_js_1 = require("./orchestrator/orchestratorService.js");
+const agentRunner_js_1 = require("./orchestrator/agentRunner.js");
 async function activate(context) {
     console.log('cnogo-copilot activating...');
     const configLoader = new workflowConfigLoader_js_1.WorkflowConfigLoader();
@@ -65,12 +67,14 @@ async function activate(context) {
     const dashboard = new progressDashboard_js_1.ProgressDashboard(context, stateMachine);
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const memoryService = new memoryService_js_1.TypeScriptMemoryService(workspaceRoot);
+    const orchestratorService = new orchestratorService_js_1.OrchestratorService(memoryService);
+    const agentRunner = new agentRunner_js_1.AgentRunner(workspaceRoot, handoffManager);
     context.subscriptions.push({ dispose: () => memoryService.dispose() });
     const toolDisposables = (0, registerTools_js_1.registerAllTools)(context, { memoryService });
     for (const d of toolDisposables) {
         context.subscriptions.push(d);
     }
-    const participantDisposable = (0, cnogoParticipant_js_1.registerCnogoParticipant)(context, stateMachine, artifactManager, hookManager, budgetManager, handoffManager, sessionTracker, dashboard, memoryService);
+    const participantDisposable = (0, cnogoParticipant_js_1.registerCnogoParticipant)(context, stateMachine, artifactManager, hookManager, budgetManager, handoffManager, sessionTracker, orchestratorService, agentRunner, dashboard, memoryService);
     context.subscriptions.push(participantDisposable);
     context.subscriptions.push(vscode.commands.registerCommand('cnogo.openDashboard', () => {
         dashboard.show();

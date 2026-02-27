@@ -8,6 +8,8 @@ import { HookManager } from '../hooks/hookManager.js';
 import { TokenBudgetManager } from '../budget/tokenBudgetManager.js';
 import { HandoffManager } from '../orchestrator/handoffManager.js';
 import { SessionTracker } from '../orchestrator/sessionTracker.js';
+import { OrchestratorService } from '../orchestrator/orchestratorService.js';
+import { AgentRunner } from '../orchestrator/agentRunner.js';
 import { ProgressDashboard } from '../dashboard/progressDashboard.js';
 import type { MemoryService } from '../memory/memoryService.js';
 
@@ -19,6 +21,8 @@ export function registerCnogoParticipant(
   budgetManager: TokenBudgetManager,
   handoffManager: HandoffManager,
   sessionTracker: SessionTracker,
+  orchestratorService: OrchestratorService,
+  agentRunner: AgentRunner,
   dashboard: ProgressDashboard,
   memoryService: MemoryService,
 ): vscode.Disposable {
@@ -29,6 +33,8 @@ export function registerCnogoParticipant(
     budgetManager,
     handoffManager,
     sessionTracker,
+    orchestratorService,
+    agentRunner,
     dashboard,
     memoryService,
   };
@@ -58,7 +64,7 @@ export function registerCnogoParticipant(
         streamer.markdown('| Verify | `/verify <feature>` | Run verification |\n');
         streamer.markdown('| Review | `/review` | Code review |\n');
         streamer.markdown('| Ship | `/ship` | Ship to production |\n');
-        streamer.markdown('\n**Quick actions:** `/quick`, `/team`, `/spawn`, `/status`, `/resume`, `/sync`, `/debug`, `/init`, `/research`, `/doctor`\n');
+        streamer.markdown('\n**Quick actions:** `/quick`, `/team`, `/spawn`, `/status`, `/graph`, `/resume`, `/sync`, `/debug`, `/init`, `/research`, `/doctor`\n');
 
         const phase = stateMachine.getPhase();
         const feature = stateMachine.getFeature();

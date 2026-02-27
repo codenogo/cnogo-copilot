@@ -35,12 +35,16 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TerminalTool = void 0;
 const vscode = __importStar(require("vscode"));
+const path = __importStar(require("node:path"));
+const node_child_process_1 = require("node:child_process");
+const dangerousCommandCheck_js_1 = require("./dangerousCommandCheck.js");
+const MAX_OUTPUT = 1_048_576;
 class TerminalTool {
     name = 'cnogo_terminal';
     async invoke(options, _token) {
         const { command, cwd, timeout = 60_000 } = options.input;
         // Security check — block dangerous commands
-        const blocked = this.isDangerous(command);
+        const blocked = (0, dangerousCommandCheck_js_1.isDangerous)(command);
         if (blocked) {
             return new vscode.LanguageModelToolResult([
                 new vscode.LanguageModelTextPart(`BLOCKED: ${blocked}`),
@@ -48,6 +52,15 @@ class TerminalTool {
         }
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         const workingDir = cwd ?? workspaceRoot ?? process.cwd();
+        if (workspaceRoot) {
+            const resolvedCwd = path.resolve(workingDir);
+            const resolvedRoot = path.resolve(workspaceRoot);
+            if (!resolvedCwd.startsWith(resolvedRoot)) {
+                return new vscode.LanguageModelToolResult([
+                    new vscode.LanguageModelTextPart('BLOCKED: Working directory is outside workspace root'),
+                ]);
+            }
+        }
         try {
             const { stdout, stderr, exitCode } = await this.executeCommand(command, workingDir, timeout);
             const output = [
@@ -63,47 +76,46 @@ class TerminalTool {
             ]);
         }
         catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
             return new vscode.LanguageModelToolResult([
-                new vscode.LanguageModelTextPart(`Error executing command: ${error.message}`),
+                new vscode.LanguageModelTextPart(`Error executing command: ${message}`),
             ]);
         }
     }
-    isDangerous(command) {
-        const patterns = [
-            { pattern: /\brm\s+(-rf?|--recursive)\s+\/(?!\w)/i, reason: 'Recursive delete at root' },
-            { pattern: /\bsudo\b/i, reason: 'Sudo command' },
-            { pattern: /\bchmod\s+777\b/i, reason: 'Insecure permissions' },
-            { pattern: /\bgit\s+push\s+.*--force\b/i, reason: 'Force push' },
-            { pattern: /\bgit\s+reset\s+--hard\b/i, reason: 'Hard reset' },
-            { pattern: /\b(mkfs|dd\s+if=|format)\b/i, reason: 'Destructive disk operation' },
-            { pattern: /\bcurl\b.*\|\s*(sh|bash)\b/i, reason: 'Pipe to shell' },
-        ];
-        for (const { pattern, reason } of patterns) {
-            if (pattern.test(command))
-                return reason;
-        }
-        return null;
-    }
     executeCommand(command, cwd, timeout) {
-        const { spawn } = require('node:child_process');
         return new Promise((resolve, reject) => {
-            const proc = spawn('sh', ['-c', command], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+            const proc = (0, node_child_process_1.spawn)('sh', ['-c', command], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
             let stdout = '';
             let stderr = '';
-            proc.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
-            proc.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+            proc.stdout.on('data', (chunk) => {
+                if (stdout.length + chunk.toString().length > MAX_OUTPUT) {
+                    proc.kill('SIGTERM');
+                    reject(new Error('Output exceeded 1MB limit'));
+                    return;
+                }
+                stdout += chunk.toString();
+            });
+            proc.stderr.on('data', (chunk) => {
+                if (stderr.length + chunk.toString().length > MAX_OUTPUT) {
+                    proc.kill('SIGTERM');
+                    reject(new Error('Output exceeded 1MB limit'));
+                    return;
+                }
+                stderr += chunk.toString();
+            });
             proc.on('close', (code) => {
+                clearTimeout(timer);
                 resolve({ stdout, stderr, exitCode: code ?? 1 });
             });
             proc.on('error', (err) => reject(err));
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 proc.kill('SIGTERM');
                 reject(new Error(`Command timed out after ${timeout}ms`));
             }, timeout);
         });
     }
     async prepareInvocation(options, _token) {
-        const dangerous = this.isDangerous(options.input.command);
+        const dangerous = (0, dangerousCommandCheck_js_1.isDangerous)(options.input.command);
         return {
             invocationMessage: dangerous
                 ? `BLOCKED: ${options.input.command}`

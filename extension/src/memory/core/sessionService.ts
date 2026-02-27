@@ -20,6 +20,7 @@ interface SessionStatusView {
     runId: string;
     feature: string;
     baseBranch: string;
+    baseCommit: string;
     targetBranch: string;
     status: string;
     mergeOrder: string[];
@@ -98,14 +99,21 @@ export class SessionService {
           : path.resolve(this.workspaceRoot, task.worktreePath),
       }));
 
-    if (this.isGitRepository()) {
-      const setupResults = this.prepareSessionWorktrees(tasks, input.baseBranch ?? 'HEAD');
+    const baseBranch = input.baseBranch ?? 'HEAD';
+    const gitRepo = this.isGitRepository();
+    const baseCommit = gitRepo ? this.resolveBaseCommit(baseBranch) : '';
+
+    if (gitRepo) {
+      const setupResults = this.prepareSessionWorktrees(tasks, baseBranch);
       const session = this.sessionRepo.create({
         ...input,
+        baseBranch,
+        baseCommit,
         tasks,
       });
       this.sessionRepo.logEvent(session.id, 'session_setup_git_assets', {
-        baseBranch: input.baseBranch ?? 'HEAD',
+        baseBranch,
+        baseCommit,
         created: setupResults.filter((entry) => entry.branchCreated || entry.worktreeCreated).length,
         reused: setupResults.filter((entry) => !entry.branchCreated && !entry.worktreeCreated).length,
       });
@@ -114,6 +122,8 @@ export class SessionService {
 
     const session = this.sessionRepo.create({
       ...input,
+      baseBranch,
+      baseCommit,
       tasks,
     });
     this.sessionRepo.logEvent(session.id, 'session_setup_no_git', {
@@ -210,10 +220,9 @@ export class SessionService {
         continue;
       }
 
-      this.runGit(['merge', '--abort']);
-
-      const tier2 = this.runGit(['merge', '--no-ff', '--no-edit', '-X', 'theirs', item.branch]);
-      if (tier2.exitCode === 0) {
+      const initialConflictFiles = this.getGitConflictFiles();
+      const tier2 = this.autoResolveTier2(item.branch, initialConflictFiles);
+      if (tier2.ok) {
         mergedCount++;
         maxResolvedTier = Math.max(maxResolvedTier, 2);
         this.sessionRepo.updateItem(item.id, {
@@ -225,13 +234,15 @@ export class SessionService {
           issueId: item.issue_id,
           branch: item.branch,
           tier: 2,
-          stderr: tier1.stderr,
+          conflictFiles: tier2.conflictFiles,
+          policy: 'incoming-keep',
+          stderr: tier2.stderr || tier1.stderr,
         });
         continue;
       }
 
       this.runGit(['merge', '--abort']);
-      const conflictFiles = this.getGitConflictFiles();
+      const conflictFiles = initialConflictFiles.length > 0 ? initialConflictFiles : this.getGitConflictFiles();
       this.sessionRepo.updateItem(item.id, {
         status: 'conflict',
         conflictFiles,
@@ -251,7 +262,7 @@ export class SessionService {
         conflictIndex,
         conflictFiles,
         tier1: { exitCode: tier1.exitCode, stderr: tier1.stderr },
-        tier2: { exitCode: tier2.exitCode, stderr: tier2.stderr },
+        tier2: { ok: tier2.ok, stderr: tier2.stderr, conflictFiles: tier2.conflictFiles },
       });
 
       return {
@@ -327,24 +338,86 @@ export class SessionService {
     };
   }
 
-  sessionReconcile(): Record<string, unknown> {
-    const activeSessions = this.sessionRepo.getActiveSessions();
+  sessionReconcile(input: { runId?: string; feature?: string } = {}): Record<string, unknown> {
+    const scopedRunId = input.runId?.trim() ?? '';
+    const scopedFeature = input.feature?.trim() ?? '';
+    const activeSessions = scopedRunId
+      ? (this.sessionRepo.getByRunId(scopedRunId) ? [this.sessionRepo.getByRunId(scopedRunId)!] : [])
+      : this.sessionRepo.getReconcileCandidates({ feature: scopedFeature || undefined });
     const repaired: Array<{ runId: string; from: string; to: string; reason: string }> = [];
+    const closedIssues: Array<{ runId: string; issueId: string; reason: string }> = [];
+    const ancestryConfirmed: Array<{ runId: string; issueId: string; branch: string; target: string }> = [];
+    const missingRuns = scopedRunId && activeSessions.length === 0 ? [scopedRunId] : [];
 
     for (const session of activeSessions) {
       const items = this.sessionRepo.getItems(session.id);
-      const allMerged = items.length > 0 && items.every((item) => item.status === 'merged');
-      if (allMerged && session.status !== 'merged') {
+      const mergeSignals = new Map<number, string>();
+
+      for (const item of items) {
+        if (item.status === 'merged') {
+          mergeSignals.set(item.id, 'item-status');
+          continue;
+        }
+
+        if (session.status === 'merged' || session.status === 'cleaned') {
+          mergeSignals.set(item.id, `session-status-${session.status}`);
+          this.sessionRepo.updateItem(item.id, {
+            status: 'merged',
+            mergedAt: item.merged_at || nowIso(),
+            resolvedTier: Math.max(item.resolved_tier, 1),
+          });
+          continue;
+        }
+
+        const ancestry = this.isBranchMergedIntoTarget(item.branch, session.target_branch);
+        if (ancestry.merged) {
+          mergeSignals.set(item.id, 'git-ancestry');
+          this.sessionRepo.updateItem(item.id, {
+            status: 'merged',
+            mergedAt: item.merged_at || nowIso(),
+            resolvedTier: Math.max(item.resolved_tier, 1),
+          });
+          ancestryConfirmed.push({
+            runId: session.run_id,
+            issueId: item.issue_id,
+            branch: item.branch,
+            target: session.target_branch,
+          });
+          this.sessionRepo.logEvent(session.id, 'session_reconcile_item_merged', {
+            issueId: item.issue_id,
+            branch: item.branch,
+            reason: 'git_ancestry',
+            target: session.target_branch,
+          });
+        }
+      }
+
+      for (const item of items) {
+        const mergeReason = mergeSignals.get(item.id);
+        if (!mergeReason) continue;
+        const closed = this.closeIssueFromReconcile(item.issue_id, `reconciled:${mergeReason}`);
+        if (closed) {
+          closedIssues.push({
+            runId: session.run_id,
+            issueId: item.issue_id,
+            reason: mergeReason,
+          });
+        }
+      }
+
+      const refreshedItems = this.sessionRepo.getItems(session.id);
+      const allMerged = refreshedItems.length > 0 && refreshedItems.every((item) => item.status === 'merged');
+      if (allMerged && session.status !== 'merged' && session.status !== 'cleaned') {
         this.sessionRepo.updateStatus(session.id, 'merged', {
-          mergedIndex: Math.max(...items.map((item) => item.merge_order)),
-          resolvedTier: Math.max(1, ...items.map((item) => item.resolved_tier)),
+          mergedIndex: Math.max(...refreshedItems.map((item) => item.merge_order)),
+          resolvedTier: Math.max(1, ...refreshedItems.map((item) => item.resolved_tier)),
         });
         this.sessionRepo.logEvent(session.id, 'session_reconciled', { from: session.status, to: 'merged' });
         repaired.push({
           runId: session.run_id,
           from: session.status,
           to: 'merged',
-          reason: 'all items merged',
+          reason: 'all items merged after reconcile',
         });
       }
     }
@@ -353,7 +426,18 @@ export class SessionService {
       ok: true,
       activeSessions: activeSessions.length,
       repaired,
+      closedIssues,
+      ancestryConfirmed,
+      missingRuns,
     };
+  }
+
+  resolveBaseCommit(baseBranch: string): string {
+    const result = this.runGit(['rev-parse', baseBranch]);
+    if (result.exitCode !== 0) {
+      return '';
+    }
+    return result.stdout;
   }
 
   runGit(args: string[]): { exitCode: number; stdout: string; stderr: string } {
@@ -378,6 +462,101 @@ export class SessionService {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
+  }
+
+  hasUnmergedEntries(): boolean {
+    const unresolved = this.runGit(['ls-files', '-u']);
+    if (unresolved.exitCode !== 0) {
+      return true;
+    }
+    return unresolved.stdout.trim().length > 0;
+  }
+
+  autoResolveTier2(branch: string, conflictFiles: string[]): {
+    ok: boolean;
+    stderr: string;
+    conflictFiles: string[];
+  } {
+    if (conflictFiles.length === 0) {
+      return {
+        ok: false,
+        stderr: `tier2 unavailable: no conflict files for ${branch}`,
+        conflictFiles: [],
+      };
+    }
+
+    for (const file of conflictFiles) {
+      const keepIncoming = this.runGit(['checkout', '--theirs', '--', file]);
+      if (keepIncoming.exitCode !== 0) {
+        return {
+          ok: false,
+          stderr: keepIncoming.stderr || `failed to apply incoming policy to ${file}`,
+          conflictFiles,
+        };
+      }
+    }
+
+    const stage = this.runGit(['add', '--', ...conflictFiles]);
+    if (stage.exitCode !== 0) {
+      return {
+        ok: false,
+        stderr: stage.stderr || 'failed to stage tier2 conflict resolution',
+        conflictFiles,
+      };
+    }
+
+    if (this.hasUnmergedEntries()) {
+      return {
+        ok: false,
+        stderr: 'unmerged entries remain after deterministic conflict resolution',
+        conflictFiles,
+      };
+    }
+
+    const commit = this.runGit(['commit', '--no-edit']);
+    if (commit.exitCode !== 0) {
+      return {
+        ok: false,
+        stderr: commit.stderr || 'failed to create merge commit after tier2 resolution',
+        conflictFiles,
+      };
+    }
+
+    return {
+      ok: true,
+      stderr: commit.stderr,
+      conflictFiles,
+    };
+  }
+
+  isBranchMergedIntoTarget(branch: string, targetBranch: string): { merged: boolean; stderr?: string } {
+    if (!this.isGitRepository()) {
+      return { merged: false };
+    }
+
+    const targetRef = targetBranch === 'HEAD' ? 'HEAD' : targetBranch;
+    const ancestry = this.runGit(['merge-base', '--is-ancestor', branch, targetRef]);
+    if (ancestry.exitCode === 0) {
+      return { merged: true };
+    }
+    if (ancestry.exitCode === 1) {
+      return { merged: false };
+    }
+    return { merged: false, stderr: ancestry.stderr };
+  }
+
+  closeIssueFromReconcile(issueId: string, reason: string): boolean {
+    const issue = this.issuesRepo.findById(issueId);
+    if (!issue) return false;
+    if (issue.status === 'closed') return false;
+    if (issue.issue_type === 'plan' || issue.issue_type === 'epic') return false;
+
+    this.issuesRepo.markClosed(issueId, reason);
+    this.eventRepo.log(issueId, 'closed', 'session-reconcile', {
+      reason,
+      source: 'session-reconcile',
+    });
+    return true;
   }
 
   isGitRepository(): boolean {
@@ -457,6 +636,7 @@ export class SessionService {
         runId: session.run_id,
         feature: session.feature_slug,
         baseBranch: session.base_branch,
+        baseCommit: session.base_commit,
         targetBranch: session.target_branch,
         status: session.status,
         mergeOrder: parseJson<string[]>(session.merge_order, []),

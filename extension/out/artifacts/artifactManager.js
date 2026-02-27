@@ -70,14 +70,20 @@ class ArtifactManager {
         }
     }
     /**
-     * Read and parse an artifact from disk.
+     * Read and parse an artifact from disk, with schema validation.
      */
     async read(feature, type, planNumber) {
         try {
             const filePath = this.getArtifactPath(feature, type, planNumber);
             const uri = vscode.Uri.file(filePath);
             const data = await vscode.workspace.fs.readFile(uri);
-            return JSON.parse(Buffer.from(data).toString('utf-8'));
+            const parsed = JSON.parse(Buffer.from(data).toString('utf-8'));
+            const validation = this.validator.validate(type, parsed);
+            if (!validation.valid) {
+                console.warn(`Artifact validation failed for ${type} (${feature})`, validation.errors);
+                return null;
+            }
+            return parsed;
         }
         catch {
             return null;

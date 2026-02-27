@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "feature": "review-gaps",
+  "displayName": "Review Gaps: Baseline Quality Hardening",
+  "decisions": [
+    {
+      "area": "security",
+      "decision": "Keep sh -c with stronger denylist",
+      "rationale": "Expand isDangerous() patterns and add allowlist prefixes for known-safe commands. Preserves flexibility while reducing risk. commandRouter trusted-path (WORKFLOW.json commands) unchanged."
+    },
+    {
+      "area": "priority",
+      "decision": "Decompose large files first, then fix all gaps in parallel",
+      "rationale": "Splitting engine.ts (1429 LOC) and commandRouter.ts (1051 LOC) into smaller modules makes them testable. Then tackle type safety, shell hardening, tests, and Python fixes concurrently."
+    },
+    {
+      "area": "scope",
+      "decision": "Include PROJECT.md and E2E test suite",
+      "rationale": "Comprehensive baseline: fill PROJECT.md with real metadata, enable the 13 skipped E2E tests. Full quality gate closure."
+    },
+    {
+      "area": "type-safety",
+      "decision": "Type WorkflowConfigLoader with WorkflowConfig interface, eliminate 14 any casts",
+      "rationale": "Record<string, any> used 7 times in config loader. Add schema validation on artifact read (not just write). Compile-time safety."
+    },
+    {
+      "area": "testing",
+      "decision": "Add unit tests for 6 untested extension modules",
+      "rationale": "commandRouter, terminalTool, artifactManager, workflowConfigLoader, gitTool, environmentDetector have zero test coverage. Tests live in root workspace tests/ directory."
+    },
+    {
+      "area": "python-quality",
+      "decision": "Narrow bare except Exception: in reconcile.py and costs.py",
+      "rationale": "Replace with specific exception types (ValueError, OSError, json.JSONDecodeError). Low effort, improves debuggability."
+    }
+  ],
+  "constraints": [
+    "Extension source must stay in extension/src/, tests in root tests/",
+    "Memory package must remain stdlib-only (no pip dependencies)",
+    "Max file length invariant: 800 LOC (with documented exceptions)",
+    "TypeScript strict mode must remain enabled",
+    "All existing 83 tests must continue passing"
+  ],
+  "openQuestions": [],
+  "relatedCode": [
+    "extension/src/tools/terminalTool.ts",
+    "extension/src/participant/commandRouter.ts",
+    "extension/src/config/workflowConfigLoader.ts",
+    "extension/src/memory/core/engine.ts",
+    "extension/src/artifacts/artifactManager.ts",
+    "extension/src/tools/gitTool.ts",
+    "extension/src/config/environmentDetector.ts",
+    "scripts/memory/reconcile.py",
+    "scripts/memory/costs.py",
+    "docs/planning/PROJECT.md",
+    "tests/e2e/workflowE2E.test.ts"
+  ],
+  "timestamp": "2026-02-26T00:00:00Z"
+}

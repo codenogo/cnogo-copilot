@@ -8,8 +8,8 @@ Show current position, progress, and next actions.
 ### Step 1: Memory Status (Primary)
 
 ```bash
-python3 scripts/workflow_memory.py prime --limit 8
-python3 scripts/workflow_memory.py stats
+cnogo-memory prime --limit 8
+cnogo-memory stats
 ```
 
 If memory is not initialized, report that and continue with git/artifact status.
