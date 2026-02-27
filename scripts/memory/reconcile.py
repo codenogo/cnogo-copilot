@@ -111,7 +111,7 @@ def reconcile_session(root: Path) -> dict:
                     )
                 else:
                     summary["errors"].append({"id": issue_id, "error": err_str})
-            except Exception as e:
+            except (OSError, RuntimeError) as e:
                 summary["errors"].append({"id": issue_id, "error": str(e)})
         else:
             # Worktree not in done status — check if branch was merged via git
@@ -120,7 +120,7 @@ def reconcile_session(root: Path) -> dict:
 
             try:
                 merged = _branch_is_merged(wt.branch, session.base_branch, root)
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 summary["errors"].append({"id": issue_id, "error": str(e)})
                 continue
 
@@ -145,7 +145,7 @@ def reconcile_session(root: Path) -> dict:
                     )
                 else:
                     summary["errors"].append({"id": issue_id, "error": err_str})
-            except Exception as e:
+            except (OSError, RuntimeError) as e:
                 summary["errors"].append({"id": issue_id, "error": str(e)})
 
     return summary

@@ -61,6 +61,7 @@ export class TerminalTool implements vscode.LanguageModelTool<TerminalInput> {
       { pattern: /\bnohup\b/i, reason: 'Background process spawning' },
       { pattern: /\bexec\s+(\d+|<|>)/i, reason: 'File descriptor exec' },
       { pattern: /\$\([^)]*\bsh\b[^)]*\)|\$\([^)]*\bbash\b[^)]*\)/i, reason: 'Shell command substitution' },
+      { pattern: /<\(|>\(/i, reason: 'Process substitution' },
     ];
 
     for (const { pattern, reason } of patterns) {

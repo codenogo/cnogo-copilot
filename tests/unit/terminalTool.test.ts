@@ -17,6 +17,7 @@ const isDangerousPatterns = [
   { pattern: /\bnohup\b/i, reason: 'Background process spawning' },
   { pattern: /\bexec\s+(\d+|<|>)/i, reason: 'File descriptor exec' },
   { pattern: /\$\([^)]*\bsh\b[^)]*\)|\$\([^)]*\bbash\b[^)]*\)/i, reason: 'Shell command substitution' },
+  { pattern: /<\(|>\(/i, reason: 'Process substitution' },
 ];
 
 function isDangerous(command: string): string | null {
@@ -55,6 +56,8 @@ describe('TerminalTool.isDangerous()', () => {
       { cmd: 'nohup ./backdoor &', expectedReason: 'Background process spawning' },
       { cmd: '$(echo sh)', expectedReason: 'Shell command substitution' },
       { cmd: '$(cat script | bash)', expectedReason: 'Shell command substitution' },
+      { cmd: 'diff <(sort file1) <(sort file2)', expectedReason: 'Process substitution' },
+      { cmd: 'cat >(tee log.txt)', expectedReason: 'Process substitution' },
     ];
 
     for (const { cmd, expectedReason } of cases) {
