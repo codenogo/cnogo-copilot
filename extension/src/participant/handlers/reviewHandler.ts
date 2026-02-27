@@ -27,6 +27,10 @@ export async function handleReview(
   }
 
   const passed = verify.result === 'pass';
+  /**
+   * Automated review artifact: pass/fail verdict based on verify command results.
+   * This is not a human code review — it reflects whether the automated checks passed.
+   */
   const review: ReviewArtifact = {
     schemaVersion: 2,
     feature,

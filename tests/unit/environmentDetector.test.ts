@@ -79,6 +79,29 @@ function detectLanguagesFromFiles(presentFiles: Set<string>): string[] {
   return [...languages];
 }
 
+// ─── Inline Python framework detection (mirrors EnvironmentDetector.detectFrameworks pyIndicators) ──
+
+const PY_FRAMEWORK_INDICATORS: Array<{ file: string; framework: string }> = [
+  { file: 'manage.py', framework: 'Django' },
+  { file: 'app.py', framework: 'Flask' },
+];
+
+function detectPythonFrameworksFromFiles(presentFiles: Set<string>): string[] {
+  const frameworks: string[] = [];
+  for (const { file, framework } of PY_FRAMEWORK_INDICATORS) {
+    if (presentFiles.has(file)) frameworks.push(framework);
+  }
+  return frameworks;
+}
+
+// ─── Inline Python test framework detection (mirrors EnvironmentDetector.detectTestFramework) ──
+
+function detectPyTestFrameworkFromFiles(presentFiles: Set<string>): string | null {
+  if (presentFiles.has('pytest.ini') || presentFiles.has('pyproject.toml')) return 'pytest';
+  if (presentFiles.has('conftest.py')) return 'pytest';
+  return null;
+}
+
 // ─── Inline empty StackInfo (mirrors EnvironmentDetector.empty) ──
 
 function emptyStackInfo() {
@@ -221,5 +244,52 @@ describe('EnvironmentDetector — fallback for missing workspace', () => {
     expect(info.hasGit).toBe(false);
     expect(info.hasCi).toBe(false);
     expect(info.monorepo).toBe(false);
+  });
+});
+
+describe('EnvironmentDetector — Python framework detection from files', () => {
+  it('detects Django from manage.py', () => {
+    const files = new Set(['manage.py']);
+    expect(detectPythonFrameworksFromFiles(files)).toContain('Django');
+  });
+
+  it('detects Flask from app.py', () => {
+    const files = new Set(['app.py']);
+    expect(detectPythonFrameworksFromFiles(files)).toContain('Flask');
+  });
+
+  it('detects both Django and Flask when both files are present', () => {
+    const files = new Set(['manage.py', 'app.py']);
+    const result = detectPythonFrameworksFromFiles(files);
+    expect(result).toContain('Django');
+    expect(result).toContain('Flask');
+    expect(result).toHaveLength(2);
+  });
+
+  it('returns empty array when no Python framework files are present', () => {
+    const files = new Set(['package.json', 'requirements.txt']);
+    expect(detectPythonFrameworksFromFiles(files)).toEqual([]);
+  });
+});
+
+describe('EnvironmentDetector — pytest detection from files', () => {
+  it('detects pytest from pytest.ini', () => {
+    const files = new Set(['pytest.ini']);
+    expect(detectPyTestFrameworkFromFiles(files)).toBe('pytest');
+  });
+
+  it('detects pytest from pyproject.toml', () => {
+    const files = new Set(['pyproject.toml']);
+    expect(detectPyTestFrameworkFromFiles(files)).toBe('pytest');
+  });
+
+  it('detects pytest from conftest.py', () => {
+    const files = new Set(['conftest.py']);
+    expect(detectPyTestFrameworkFromFiles(files)).toBe('pytest');
+  });
+
+  it('returns null when no pytest indicator files are present', () => {
+    const files = new Set(['requirements.txt', 'setup.py']);
+    expect(detectPyTestFrameworkFromFiles(files)).toBeNull();
   });
 });

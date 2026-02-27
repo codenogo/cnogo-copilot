@@ -8,7 +8,7 @@ const isDangerousPatterns = [
   { pattern: /\bchmod\s+777\b/i, reason: 'Insecure permissions' },
   { pattern: /\bgit\s+push\s+.*--force\b/i, reason: 'Force push' },
   { pattern: /\bgit\s+reset\s+--hard\b/i, reason: 'Hard reset' },
-  { pattern: /\b(mkfs|dd\s+if=|format)\b/i, reason: 'Destructive disk operation' },
+  { pattern: /\b(?:mkfs|format)\b|\bdd\s+if=/i, reason: 'Destructive disk operation' },
   { pattern: /\bcurl\b.*\|\s*(sh|bash)\b/i, reason: 'Pipe to shell' },
   { pattern: /\beval\b/i, reason: 'Eval execution' },
   { pattern: /\bbase64\b.*\|\s*(sh|bash)\b/i, reason: 'Encoded pipe to shell' },
@@ -58,6 +58,8 @@ describe('TerminalTool.isDangerous()', () => {
       { cmd: '$(cat script | bash)', expectedReason: 'Shell command substitution' },
       { cmd: 'diff <(sort file1) <(sort file2)', expectedReason: 'Process substitution' },
       { cmd: 'cat >(tee log.txt)', expectedReason: 'Process substitution' },
+      { cmd: 'exec 3>/dev/null', expectedReason: 'File descriptor exec' },
+      { cmd: 'dd if=/dev/zero of=/dev/sda', expectedReason: 'Destructive disk operation' },
     ];
 
     for (const { cmd, expectedReason } of cases) {

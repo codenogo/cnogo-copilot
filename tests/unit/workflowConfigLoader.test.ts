@@ -12,6 +12,7 @@ function getDefaults(): Record<string, any> {
       outputCompaction: { enabled: true, maxLines: 120, failTailLines: 80, passLines: 30, dedupe: true },
       outputRecovery: { enabled: true, mode: 'failures' },
       tokenTelemetry: { enabled: true },
+      bootstrapContext: { enabled: true, rootClaudeWordMax: 500, workflowClaudeWordMax: 450, commandSetWordMax: 7000 },
       tokenBudgets: {
         enabled: true,
         commandWordMax: 400,

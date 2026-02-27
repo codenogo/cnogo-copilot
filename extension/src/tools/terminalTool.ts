@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { spawn } from 'node:child_process';
 
 interface TerminalInput {
   command: string;
@@ -39,8 +40,9 @@ export class TerminalTool implements vscode.LanguageModelTool<TerminalInput> {
         new vscode.LanguageModelTextPart(output.join('\n')),
       ]);
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       return new vscode.LanguageModelToolResult([
-        new vscode.LanguageModelTextPart(`Error executing command: ${(error as Error).message}`),
+        new vscode.LanguageModelTextPart(`Error executing command: ${message}`),
       ]);
     }
   }
@@ -52,7 +54,7 @@ export class TerminalTool implements vscode.LanguageModelTool<TerminalInput> {
       { pattern: /\bchmod\s+777\b/i, reason: 'Insecure permissions' },
       { pattern: /\bgit\s+push\s+.*--force\b/i, reason: 'Force push' },
       { pattern: /\bgit\s+reset\s+--hard\b/i, reason: 'Hard reset' },
-      { pattern: /\b(mkfs|dd\s+if=|format)\b/i, reason: 'Destructive disk operation' },
+      { pattern: /\b(?:mkfs|format)\b|\bdd\s+if=/i, reason: 'Destructive disk operation' },
       { pattern: /\bcurl\b.*\|\s*(sh|bash)\b/i, reason: 'Pipe to shell' },
       { pattern: /\beval\b/i, reason: 'Eval execution' },
       { pattern: /\bbase64\b.*\|\s*(sh|bash)\b/i, reason: 'Encoded pipe to shell' },
@@ -75,8 +77,6 @@ export class TerminalTool implements vscode.LanguageModelTool<TerminalInput> {
     cwd: string,
     timeout: number,
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-    const { spawn } = require('node:child_process');
-
     return new Promise((resolve, reject) => {
       const proc = spawn('sh', ['-c', command], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
 
@@ -87,12 +87,13 @@ export class TerminalTool implements vscode.LanguageModelTool<TerminalInput> {
       proc.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
 
       proc.on('close', (code: number | null) => {
+        clearTimeout(timer);
         resolve({ stdout, stderr, exitCode: code ?? 1 });
       });
 
       proc.on('error', (err: Error) => reject(err));
 
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         proc.kill('SIGTERM');
         reject(new Error(`Command timed out after ${timeout}ms`));
       }, timeout);
