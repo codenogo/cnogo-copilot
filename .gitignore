@@ -1,3 +1,6 @@
+# Dependencies
+node_modules/
+
 # Memory engine runtime (SQLite binary — not diffable)
 .cnogo/memory.db
 .cnogo/memory.db-wal
