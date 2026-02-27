@@ -54,6 +54,13 @@ export class TerminalTool implements vscode.LanguageModelTool<TerminalInput> {
       { pattern: /\bgit\s+reset\s+--hard\b/i, reason: 'Hard reset' },
       { pattern: /\b(mkfs|dd\s+if=|format)\b/i, reason: 'Destructive disk operation' },
       { pattern: /\bcurl\b.*\|\s*(sh|bash)\b/i, reason: 'Pipe to shell' },
+      { pattern: /\beval\b/i, reason: 'Eval execution' },
+      { pattern: /\bbase64\b.*\|\s*(sh|bash)\b/i, reason: 'Encoded pipe to shell' },
+      { pattern: /\bwget\b.*\|\s*(sh|bash)\b/i, reason: 'Wget pipe to shell' },
+      { pattern: /\benv\b.*\|\s*curl\b/i, reason: 'Environment variable exfiltration' },
+      { pattern: /\bnohup\b/i, reason: 'Background process spawning' },
+      { pattern: /\bexec\s+(\d+|<|>)/i, reason: 'File descriptor exec' },
+      { pattern: /\$\([^)]*\bsh\b[^)]*\)|\$\([^)]*\bbash\b[^)]*\)/i, reason: 'Shell command substitution' },
     ];
 
     for (const { pattern, reason } of patterns) {
